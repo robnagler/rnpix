@@ -7,6 +7,7 @@
 from pykern.pkcollections import PKDict
 from pykern.pkdebug import pkdc, pkdlog, pkdp
 import contextlib
+import base64
 import datetime
 import errno
 import exif
@@ -15,6 +16,7 @@ import os.path
 import pykern.pkio
 import pykern.pkjson
 import re
+import struct
 import subprocess
 import time
 
@@ -60,6 +62,45 @@ THUMB_DIR = re.compile("^(?:200|50|web-cache)$")
 INDEX_LINE = re.compile(r"^([^\s:]+)\s*(.*)")
 
 MISSING_DESC = "?"
+
+STOP_WORDS = set(
+    (
+        # default lucene http://stackoverflow.com/questions/17527741/what-is-the-default-list-of-stopwords-used-in-lucenes-stopfilter
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "such",
+        "that",
+        "the",
+        "their",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "will",
+        "with",
+    )
+)
 
 _DAY_DIR = re.compile(r"/[12]\d{3}/\d\d-\d\d$")
 
@@ -114,6 +155,19 @@ def day_dirs(root):
     else:
         p = "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
     return [f.dirpath() for f in pykern.pkio.sorted_glob(root.join(p + "index.txt"))]
+
+
+def embedding_blob(packed):
+    """Bytes of 16-bit floats for a text from `embedding_pack`"""
+    return base64.b64decode(packed)
+
+
+def embedding_pack(vector):
+    """Text for meta.json of a list of floats, which is about 2 KB for 768
+
+    16 bits are enough for a vector of length 1.
+    """
+    return base64.b64encode(struct.pack(f"<{len(vector)}e", *vector)).decode()
 
 
 def exif_image(readable):

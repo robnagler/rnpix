@@ -9,6 +9,8 @@ import contextlib
 
 def test_server(monkeypatch):
     from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common
     import subprocess
     import urllib.error
     import urllib.request
@@ -38,14 +40,58 @@ def test_server(monkeypatch):
         d.join("index.txt").write(
             "a.jpg A pelican\nb.heic A beach\nc.mov Waves\ngone.jpg Nothing\n",
         )
+        e = pkio.mkdir_parent("a/2006/11-03")
+        e.join("d.jpg").write("seagull")
+        e.join("index.txt").write("d.jpg Seagull\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={
+                    "d.jpg": PKDict(
+                        caption="Seagull", embedding=common.embedding_pack([1.0, 0.0])
+                    )
+                },
+                version=common.META_VERSION,
+            ),
+            filename=e.join(common.META_FILE),
+        )
+        f = pkio.mkdir_parent("a/2006/11-04")
+        f.join("g.jpg").write("gull")
+        f.join("index.txt").write("g.jpg Gull\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={
+                    "g.jpg": PKDict(
+                        caption="Gull", embedding=common.embedding_pack([1.0, 0.0])
+                    )
+                },
+                version=common.META_VERSION,
+            ),
+            filename=f.join(common.META_FILE),
+        )
         with _server() as url:
             pkunit.pkok(b"Search..." in _get("/"), "missing search box")
-            r = pkjson.load_any(_get("/search?q=bea"))
+            r = pkjson.load_any(_get("/search?q=beach"))
             pkunit.pkeq("2006-11-02", r[0].date)
             pkunit.pkeq("A beach", r[0].caption)
+            pkunit.pkeq("/day/2006-11-02?q=beach", r[0].link)
             pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
             pkunit.pkeq(3, len(r[0].thumbs))
-            pkunit.pkeq([], pkjson.load_any(_get("/search?q=bea+pel")))
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=beach+zebra")))
+            pkunit.pkeq(["beach"], pkjson.load_any(_get("/suggest?q=bea")))
+            r = pkjson.load_any(_get("/search?q=bird"))
+            pkunit.pkeq(["2006-11-04", "2006-11-03"], [v.date for v in r])
+            pkunit.pkeq("Seagull", r[1].caption)
+            # dates filter the folders close in meaning
+            r = pkjson.load_any(_get("/search?q=2006+bird"))
+            pkunit.pkeq(["2006-11-04", "2006-11-03"], [v.date for v in r])
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=2007+bird")))
+            # a date alone has no meaning to compare
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=2007")))
+            # without ollama, a search still answers
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=boom")))
+            # a word is found, so a folder close in meaning is not added
+            r = pkjson.load_any(_get("/search?q=seagull"))
+            pkunit.pkeq(["2006-11-03"], [v.date for v in r])
             r = _get("/day/2006-11-02").decode()
             for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
@@ -78,7 +124,7 @@ def _server():
     if not (p := os.fork()):
         try:
             database.build(["a"], "x.sqlite")
-            s = server._server("cache", "x.sqlite", 0)
+            s = server._server("cache", "x.sqlite", 0.6, _Ollama(), 0)
             os.write(w, str(s.server_port).encode())
             s.serve_forever()
         finally:
@@ -90,3 +136,28 @@ def _server():
         os.close(r)
         os.kill(p, signal.SIGKILL)
         os.waitpid(p, 0)
+
+
+class _Ollama:
+    """Vectors which make "bird" close to the seagull and nothing else close to it"""
+
+    def embed(self, texts, kind):
+        if any("boom" in t for t in texts):
+            raise OSError("ollama is down")
+        return [
+            [1.0, 0.0] if "bird" in t or "seagull" in t else [0.0, 1.0] for t in texts
+        ]
+
+
+def test_old_database():
+    from pykern import pkunit
+    from rnpix.pkcli import server
+    import sqlite3
+
+    with pkunit.save_chdir_work():
+        c = sqlite3.connect("old.sqlite")
+        c.execute("create table image(id integer primary key, day text)")
+        c.commit()
+        c.close()
+        with pkunit.pkexcept("rnpix db build"):
+            server._server("cache", "old.sqlite", 0.6, None, 0)

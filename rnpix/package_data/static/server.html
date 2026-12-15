@@ -7,6 +7,10 @@
 <style>
 body { font-family: Arial, Helvetica, sans-serif; }
 input { font-size: 20px; width: 20em; max-width: 100%; }
+#words { border: 1px solid #999; display: table; min-width: 20em; }
+#words:empty { display: none; }
+#words div { color: #036; cursor: pointer; padding: 3px 8px; }
+#words div.sel { background: #cde; }
 #results a { color: black; display: block; margin-top: 20px; text-decoration: none; }
 /* one line which scrolls, so a day does not wrap */
 .row { overflow-x: auto; white-space: nowrap; }
@@ -17,7 +21,10 @@ figure img, video { max-width: 100%; }
 </style>
 </head>
 <body>
-<input id="q" type="text" placeholder="Search..." autofocus>
+<input id="q" type="text" placeholder="Search..." autofocus role="combobox"
+    aria-label="Search" aria-autocomplete="list" aria-controls="words"
+    aria-expanded="false">
+<div id="words" role="listbox" aria-label="Words"></div>
 <div id="results"></div>
 <div id="day"><!--day--></div>
 <script>
@@ -41,6 +48,75 @@ function show(days) {
         a.append(t, r);
         return a;
     }));
+}
+
+var typing = 0;
+var choices = [];
+var sel = -1;
+var wordsBox = document.getElementById("words");
+
+function choose(i) {
+    var m = /(^|\s)(\S+)$/.exec(q.value);
+    q.value = q.value.slice(0, m.index + m[1].length) + choices[i] + " ";
+    q.focus();
+    clear();
+    search();
+}
+
+function clear() {
+    ++typing;
+    choices = [];
+    sel = -1;
+    show_choices();
+}
+
+function move(by) {
+    var n = choices.length;
+    sel = sel < 0 ? (by > 0 ? 0 : n - 1) : (sel + by + n) % n;
+    show_choices();
+}
+
+function show_choices() {
+    q.setAttribute("aria-expanded", choices.length ? "true" : "false");
+    if (sel >= 0) {
+        q.setAttribute("aria-activedescendant", "word" + sel);
+    } else {
+        q.removeAttribute("aria-activedescendant");
+    }
+    wordsBox.replaceChildren(...choices.map(function (x, i) {
+        var d = document.createElement("div");
+        d.className = i === sel ? "sel" : "";
+        d.id = "word" + i;
+        d.setAttribute("role", "option");
+        d.setAttribute("aria-selected", i === sel ? "true" : "false");
+        d.textContent = x;
+        d.onmousedown = function (e) {
+            // keep the focus in the box
+            e.preventDefault();
+            choose(i);
+        };
+        return d;
+    }));
+}
+
+// completions of the word being typed; they are only offered, never searched
+function suggest() {
+    // choices for the old text must not be selectable while new ones load
+    clear();
+    var n = typing;
+    var m = /(^|\s)(\S+)$/.exec(q.value);
+    if (!m) {
+        return;
+    }
+    fetch("/suggest?q=" + encodeURIComponent(q.value))
+        .then(function (r) { return r.json(); })
+        .then(function (words) {
+            if (n === typing) {
+                choices = words;
+                sel = -1;
+                show_choices();
+            }
+        });
 }
 
 function search() {
@@ -78,8 +154,39 @@ document.querySelectorAll("img[data-view]").forEach(function (i) {
 });
 
 q.value = new URLSearchParams(location.search).get("q") || "";
-q.oninput = search;
-search();
+// a word is finished at a space or return; clearing the box also shows the day
+q.oninput = function () {
+    suggest();
+    if (!q.value.trim() || /\s$/.test(q.value)) {
+        search();
+    }
+};
+q.onkeydown = function (e) {
+    var k = e.key;
+    if (choices.length && (k === "ArrowDown" || (e.ctrlKey && k === "n"))) {
+        e.preventDefault();
+        move(1);
+    } else if (choices.length && (k === "ArrowUp" || (e.ctrlKey && k === "p"))) {
+        e.preventDefault();
+        move(-1);
+    } else if (k === "Tab" && choices.length) {
+        e.preventDefault();
+        choose(Math.max(sel, 0));
+    } else if (k === "Escape") {
+        clear();
+    } else if (k === "Enter") {
+        if (sel >= 0) {
+            choose(sel);
+        } else {
+            clear();
+            search();
+        }
+    }
+};
+// a day opened from a result keeps the query in the box, and stays shown
+if (!document.getElementById("day").textContent.trim()) {
+    search();
+}
 </script>
 </body>
 </html>

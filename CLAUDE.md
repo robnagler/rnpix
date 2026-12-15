@@ -56,3 +56,12 @@ One PR per step, in this order.
      with a cache outside the archive.
    - It neither needs nor deletes `200/` or `index.html`. This drops the part
      of #16 which removes them.
+
+4. Search matching (issue #25)
+   - Contractions are expanded and small words ignored. Words match whole
+     words only, with no stemming. A partly typed word is not searched; the
+     search box suggests words which complete it.
+   - `meta.json` also gets an embedding of each caption from a local Ollama
+     model (`nomic-embed-text`), so that search can match by meaning. It keeps
+     `keywords`, because the static `index.html` search needs them until it is
+     converted to the new style.
