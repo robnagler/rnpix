@@ -13,6 +13,7 @@ import exif
 import os
 import os.path
 import pykern.pkio
+import pykern.pkjson
 import re
 import subprocess
 import time
@@ -59,6 +60,10 @@ THUMB_DIR = re.compile("^(?:200|50)$")
 INDEX_LINE = re.compile(r"^([^\s:]+)\s*(.*)")
 
 MISSING_DESC = "?"
+
+META_FILE = "meta.json"
+
+META_VERSION = 1
 
 # Creation Date Value is 2021:03:15 07:10:01-06:00
 # it's not a date, just a string but it has timezone
@@ -195,6 +200,24 @@ def index_update(image, desc):
 def index_write(values):
     with open("index.txt", "w") as f:
         f.write("".join(k + " " + v + "\n" for k, v in values.items()))
+
+
+def meta_read(day_dir):
+    """Parse meta.json in day_dir
+
+    Args:
+        day_dir (py.path): day directory
+
+    Returns:
+        PKDict: image name to fields; empty if there is no meta.json
+    """
+    p = day_dir.join(META_FILE)
+    if not p.exists():
+        return PKDict()
+    rv = pykern.pkjson.load_any(p)
+    if rv.get("version") != META_VERSION:
+        raise AssertionError(f"unsupported version={rv.get('version')} path={p}")
+    return rv.images
 
 
 def move_one(src, dst_root=None):
