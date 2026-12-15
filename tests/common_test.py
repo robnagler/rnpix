@@ -22,3 +22,10 @@ def test_index_parse():
         d.join("1.png").ensure(file=1)
         pkeq(PKDict({"x.jpg": "123", "1.png": "a b c"}), common.index_parse())
     pkeq(PKDict({"x.jpg": "123", "1.png": "a b c"}), common.index_parse(d))
+
+
+def test_root_is_work_dir():
+    from pykern import pkunit
+    from rnpix import common
+
+    pkunit.pkeq(str(pkunit.work_dir()), str(common.root().realpath()))
