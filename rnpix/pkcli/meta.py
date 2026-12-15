@@ -333,9 +333,11 @@ def _one_day(day_dir, keyworder, ollama):
     rv = PKDict({n: _entry(n, v, old.get(n, PKDict())) for n, v in c.items()})
     if rv != old:
         pkdlog("writing dir={}", day_dir)
-        pykern.pkjson.dump_pretty(
-            PKDict(images=rv, version=rnpix.common.META_VERSION),
-            filename=day_dir.join(rnpix.common.META_FILE),
+        pykern.pkio.atomic_write(
+            day_dir.join(rnpix.common.META_FILE),
+            contents=pykern.pkjson.dump_pretty(
+                PKDict(images=rv, version=rnpix.common.META_VERSION),
+            ),
         )
 
 
