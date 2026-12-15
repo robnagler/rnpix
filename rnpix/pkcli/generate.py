@@ -20,6 +20,10 @@ import rnpix.common
 #    /$f; done
 # https://github.com/cebe/js-search
 
+# What browsers can show without conversion
+_BROWSER_MOVIE = re.compile(r"\.(m4v|mov|mp4)$", flags=re.IGNORECASE)
+_BROWSER_STILL = re.compile(r"\.(gif|jpeg|jpg|png)$", flags=re.IGNORECASE)
+
 _DIR_RE = re.compile(r"/(\d{4})/(\d\d)-(\d\d)$")
 
 _MM_DD = "[0-9][0-9]-[0-9][0-9]"
@@ -39,9 +43,8 @@ _HTML = """<html>
 """
 
 _IMG_HTML = (
-    "<figure><img src='{thumb}' onclick='this.src="
-    + '"{image}"'
-    + "' /><figcaption>{caption}</figcaption></figure>\n"
+    "<figure><img src='{thumb}' onclick='{onclick}' />"
+    + "<figcaption>{caption}</figcaption></figure>\n"
 )
 
 _LINE_RE = re.compile(r"^(.+?):?\s+(.+)")
@@ -80,11 +83,18 @@ def _index_parser(lines, err, force):
             continue
         i = m.group(1)
         body += _IMG_HTML.format(
-            image=i,
-            thumb=_thumb(i, force),
             caption=html.escape(m.group(2)),
+            onclick=_onclick(i, force),
+            thumb=_thumb(i, force),
         )
     return body
+
+
+def _onclick(image, force):
+    v = _view(image, force)
+    if rnpix.common.MOVIE.search(image):
+        return f'this.outerHTML="<video controls autoplay src=\\"{v}\\"></video>"'
+    return f'this.src="{v}"'
 
 
 def _one_dir(force):
@@ -160,3 +170,28 @@ def _thumb(image, force):
             pkdlog("file={} thumb={} dir={}", image, t, d)
             raise
     return t
+
+
+def _view(image, force):
+    """File shown on click, converted if browsers cannot show image"""
+
+    def _convert(ext, args):
+        t = os.path.join("web-cache", re.sub(r"\w+$", ext, image))
+        if force or not os.path.exists(t):
+            pkio.mkdir_parent("web-cache")
+            subprocess.check_call(args + [t])
+        return t
+
+    if rnpix.common.MOVIE.search(image):
+        if _BROWSER_MOVIE.search(image):
+            return image
+        return _convert(
+            "mp4",
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", image]
+            + ["-pix_fmt", "yuv420p"],
+        )
+    if _BROWSER_STILL.search(image):
+        return image
+    if os.path.exists(j := re.sub(r"\w+$", "jpg", image)):
+        return j
+    return _convert("jpg", ["magick", image + "[0]", "-resize", "2000x2000>"])

@@ -55,7 +55,7 @@ NEED_PREVIEW = re.compile(
     flags=re.IGNORECASE,
 )
 
-THUMB_DIR = re.compile("^(?:200|50)$")
+THUMB_DIR = re.compile("^(?:200|50|web-cache)$")
 
 INDEX_LINE = re.compile(r"^([^\s:]+)\s*(.*)")
 
