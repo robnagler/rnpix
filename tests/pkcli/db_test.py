@@ -159,6 +159,17 @@ def test_complete():
         pkunit.pkeq([], database.complete("bench", "x.sqlite"))
         pkunit.pkeq([], database.complete("", "x.sqlite"))
         pkunit.pkeq([], database.complete("zz", "x.sqlite"))
+        # only words of folders which the other words find
+        pkunit.pkeq(["bench"], database.complete("ben", "x.sqlite", words=["near"]))
+        pkunit.pkeq(
+            ["bench", "benjamin"],
+            database.complete("ben", "x.sqlite", words=["20061104"]),
+        )
+        pkunit.pkeq(
+            ["bench", "bend"],
+            database.complete("ben", "x.sqlite", words=["2006 a"])[:2],
+        )
+        pkunit.pkeq([], database.complete("ben", "x.sqlite", words=["zebra"]))
         pkunit.pkeq([], database.complete("a b", "x.sqlite"))
 
 

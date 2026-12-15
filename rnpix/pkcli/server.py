@@ -205,10 +205,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             "application/json",
         )
 
-    def _suggest(self, prefix):
+    def _suggest(self, query):
+        # the last word is partly typed; the others limit which words can match
+        m = re.search(r"\S*$", query)
         self._reply(
             pykern.pkjson.dump_bytes(
-                rnpix.database.complete(prefix, self.server.db_path),
+                rnpix.database.complete(
+                    m.group(0),
+                    self.server.db_path,
+                    words=[query[: m.start()]],
+                ),
             ),
             "application/json",
         )

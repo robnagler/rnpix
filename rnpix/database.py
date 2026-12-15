@@ -124,29 +124,44 @@ def similar(vector, db_path, limit=10, min_score=0.6, exclude=()):
     return [rv[d] for d in sorted(rv, reverse=True)[:limit]]
 
 
-def complete(prefix, db_path, limit=10):
-    """Words which start a partly typed word, the most used first
+def complete(prefix, db_path, words=(), limit=10):
+    """Words which start a partly typed word, in the folders the other words find
 
     Args:
         prefix (str): start of a word
         db_path (str): database
+        words (list): words already typed, which every folder must match
         limit (int): words [10]
 
     Returns:
-        list: words
+        list: words, in the most folders first
     """
     p = _expand(prefix).strip()
     if not p or re.search(r"\W", p):
         return []
     with _open(db_path) as c:
-        return [
-            r[0]
-            for r in c.execute(
-                """select term from image_vocab where term > ? and term < ?
-                and term != ? order by doc desc, term limit ?""",
-                (p, p + "\U0010ffff", p, limit),
-            )
-        ]
+        t = _terms(words)
+        if not t:
+            return [
+                r[0]
+                for r in c.execute(
+                    """select term from image_vocab where term > ? and term < ?
+                    and term != ? order by doc desc, term limit ?""",
+                    (p, p + "\U0010ffff", p, limit),
+                )
+            ]
+        d = {x[1] for x in _matching(c, t, _facets(c, None, 10.0, None, None))}
+        rv = {}
+        for day, caption, keywords in c.execute(
+            """select image.day, image.caption, image.keywords from image_fts
+            join image on image.id = image_fts.rowid where image_fts match ?""",
+            (f'"{p}"*',),
+        ):
+            if day in d:
+                for w in re.split(r"\W+", _expand(f"{caption} {keywords}")):
+                    if w.startswith(p) and w != p:
+                        rv.setdefault(w, set()).add(day)
+        return sorted(rv, key=lambda w: (-len(rv[w]), w))[:limit]
 
 
 def has_embeddings(db_path):
@@ -176,17 +191,11 @@ def search(
     Returns:
         list: PKDict(caption, date, day, name) of the best image of each folder
     """
-    t = [
-        x
-        for w in words
-        for x in re.split(r"\W+", _expand(w))
-        if x and x not in rnpix.common.STOP_WORDS
-    ]
     with _open(db_path) as c:
         return list(
             _search(
                 c,
-                terms=[PKDict(fts=_fts(x), text=x) for x in t],
+                terms=_terms(words),
                 facets=_facets(c, camera, float(km), min_rating, near),
                 limit=int(limit),
             )
@@ -291,6 +300,15 @@ def _path(db_path):
     return rnpix.common.root().join("rnpix.sqlite")
 
 
+def _terms(words):
+    return [
+        PKDict(fts=_fts(x), text=x)
+        for w in words
+        for x in re.split(r"\W+", _expand(w))
+        if x and x not in rnpix.common.STOP_WORDS
+    ]
+
+
 def _vectors(db_path):
     """Embeddings of the database, read again only when the database changes"""
     p = _path(db_path)
@@ -317,6 +335,35 @@ def _vectors(db_path):
     return rv
 
 
+def _matching(cursor, terms, facets):
+    """Date and path of each day which has every term"""
+
+    def _days(sql, values):
+        return set(
+            cursor.execute(
+                f"select distinct image.date, image.day from {sql} and {facets.sql}",
+                (*values, *facets.args),
+            )
+        )
+
+    def _term(term):
+        rv = _days(
+            """image_fts join image on image.id = image_fts.rowid
+            where image_fts match ?""",
+            (term.fts,),
+        )
+        if _DATE_TERM_RE.search(term.text):
+            rv |= _days(
+                "image where replace(image.date, '-', '') like ?", (term.text + "%",)
+            )
+        return rv
+
+    rv = _days("image where true", ())
+    for t in terms:
+        rv &= _term(t)
+    return rv
+
+
 def _search(cursor, terms, facets, limit):
     def _best(day):
         """Image matching the most terms, else the first of the day"""
@@ -338,30 +385,7 @@ def _search(cursor, terms, facets, limit):
             ).fetchone()
         )
 
-    def _days(sql, values):
-        """Date and path of each day"""
-        return set(
-            cursor.execute(
-                f"select distinct image.date, image.day from {sql} and {facets.sql}",
-                (*values, *facets.args),
-            )
-        )
-
-    def _term(term):
-        rv = _days(
-            """image_fts join image on image.id = image_fts.rowid
-            where image_fts match ?""",
-            (term.fts,),
-        )
-        if _DATE_TERM_RE.search(term.text):
-            rv |= _days(
-                "image where replace(image.date, '-', '') like ?", (term.text + "%",)
-            )
-        return rv
-
-    d = _days("image where true", ())
-    for t in terms:
-        d &= _term(t)
+    d = _matching(cursor, terms, facets)
     for v, p in sorted(d, reverse=True)[:limit]:
         n, c = _best(p)
         yield PKDict(caption=c, date=v, day=p, name=n)
