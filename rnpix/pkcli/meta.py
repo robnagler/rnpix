@@ -32,7 +32,7 @@ _CAPTURE_FIELDS = ("camera", "date", "focal_length", "lens")
 # exiftool tags for each field, in order of preference. "#" is numeric output
 _EXIF_TAGS = PKDict(
     camera=("Model",),
-    date=("DateTimeOriginal", "CreationDate"),
+    date=("DateTimeOriginal", "CreationDate", "CreationDateValue", "CreateDate"),
     focal_length=("FocalLength#",),
     label=("Label",),
     latitude=("GPSLatitude#",),
@@ -239,7 +239,9 @@ def _exif(paths):
     def _fields(values):
         for k, tags in _EXIF_TAGS.items():
             for t in tags:
-                if (v := values.get(t.rstrip("#"))) not in (None, ""):
+                v = values.get(t.rstrip("#"))
+                # some movies have all zero dates
+                if v not in (None, "") and not (k == "date" and v.startswith("0000")):
                     yield k, _value(k, v)
                     break
 
@@ -288,9 +290,16 @@ def _one_day(day_dir, keyworder):
 
     def _is_stale(name, old):
         r = old.get("files", PKDict())
-        return any(n not in r for n in _primary(name)) or any(
+        x = _primary(name)
+        # a file added to the group may have what is missing
+        if _is_incomplete(old):
+            x += _others(name)
+        return any(n not in r for n in x) or any(
             n not in files or files[n].mtime() != t for n, t in r.items()
         )
+
+    def _is_incomplete(entry):
+        return any(k not in entry for k in _CAPTURE_FIELDS)
 
     def _new_exif(names):
         def _merge(entry, exif, paths):
@@ -305,13 +314,7 @@ def _one_day(day_dir, keyworder):
         rv = PKDict({n: PKDict(files=PKDict()) for n in names})
         for n, v in p.items():
             _merge(rv[n], e, v)
-        o = PKDict(
-            {
-                n: _others(n)
-                for n, v in rv.items()
-                if any(k not in v for k in _CAPTURE_FIELDS)
-            }
-        )
+        o = PKDict({n: _others(n) for n, v in rv.items() if _is_incomplete(v)})
         e = _exif([files[n] for v in o.values() for n in v])
         for n, v in o.items():
             _merge(rv[n], e, v)

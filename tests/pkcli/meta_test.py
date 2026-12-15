@@ -188,3 +188,34 @@ def test_real_ollama():
         c = "A brown pelican flying past a motorboat"
         k = o.keywords([c])[c]
     pkunit.pkok("bird" in k, "bird not in keywords={}", k)
+
+
+@pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool not available")
+def test_exif_fallbacks():
+    from pykern import pkio, pkunit
+    from rnpix import common
+    from rnpix.pkcli import meta
+    import subprocess
+
+    def _image(path, *args):
+        x = d.join("x.jpg")
+        pkunit.data_dir().join("1.jpg").copy(x)
+        subprocess.check_call(
+            ["exiftool", "-q", "-overwrite_original", "-time:all=", "-Model=", x],
+        )
+        subprocess.check_call(["exiftool", "-q", "-overwrite_original", *args, x])
+        x.rename(d.join(path))
+
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("2006/11-02")
+        _image("created.jpg", "-CreateDate=2006:11:02 08:09:10")
+        _image("zero.jpg", "-CreateDate=0000:00:00 00:00:00")
+        _image("late.jpg", "-Rating=1")
+        d.join("index.txt").write("created.jpg ?\nzero.jpg ?\nlate.jpg ?\n")
+        meta.default_command()
+        m = common.meta_read(d)
+        pkunit.pkeq("2006-11-02T08:09:10", m["created.jpg"].date)
+        pkunit.pkeq("2006-11-02T12:00:00", m["zero.jpg"].date)
+        _image("late.dng", "-Model=late")
+        meta.default_command()
+        pkunit.pkeq("late", common.meta_read(d)["late.jpg"].get("camera"))
