@@ -77,12 +77,14 @@ def test_build_and_query():
 def test_default_path(monkeypatch):
     from pykern import pkio, pkunit
     from rnpix import database
+    from rnpix.pkcli import db
 
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("root/2006/11-02")
         d.join("index.txt").write("a.jpg A pelican\n")
         monkeypatch.setenv("RNPIX_ROOT", str(d.dirpath().dirpath()))
-        database.build([str(d.dirpath().dirpath())], None)
+        # no dirs, so the root is searched
+        db.build()
         pkunit.pkok(
             d.dirpath().dirpath().join("rnpix.sqlite").exists(),
             "database not in RNPIX_ROOT",

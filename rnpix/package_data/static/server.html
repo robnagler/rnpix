@@ -157,6 +157,9 @@ q.onkeydown = function (e) {
     } else if (choices.length && (k === "ArrowUp" || (e.ctrlKey && k === "p"))) {
         e.preventDefault();
         move(-1);
+    } else if (k === "Tab" && choices.length) {
+        e.preventDefault();
+        choose(Math.max(sel, 0));
     } else if (k === "Escape") {
         clear();
     } else if (k === "Enter") {

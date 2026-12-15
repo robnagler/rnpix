@@ -49,6 +49,7 @@ def test_default_command(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
     with pkunit.save_chdir_work():
+        monkeypatch.setenv("RNPIX_ROOT", os.getcwd())
         d = pkio.mkdir_parent("2006/11-02")
         for n in ("a.jpg", "b.jpg", "raw.jpg", "unindexed.jpg"):
             pkunit.data_dir().join("1.jpg").copy(d.join(n))
@@ -239,7 +240,7 @@ def test_real_embedding():
 
 
 @pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool not available")
-def test_exif_fallbacks():
+def test_exif_fallbacks(monkeypatch):
     from pykern import pkio, pkunit
     from rnpix import common
     from rnpix.pkcli import meta
@@ -256,6 +257,7 @@ def test_exif_fallbacks():
 
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("2006/11-02")
+        monkeypatch.setenv("RNPIX_ROOT", os.getcwd())
         _image("created.jpg", "-CreateDate=2006:11:02 08:09:10")
         _image("zero.jpg", "-CreateDate=0000:00:00 00:00:00")
         _image("late.jpg", "-Rating=1")

@@ -51,12 +51,12 @@ def default_command(model="haiku", *dirs):
     """Create or update meta.json in every directory with an index.txt
 
     Args:
-        dirs (str): roots to search [.]
+        dirs (str): roots to search [$RNPIX_ROOT]
         model (str): Claude model, or an Ollama model such as qwen3:8b [haiku]
     """
     with rnpix.ollama.Server() as o:
         k = _keyworder(model, o)
-        for d in dirs or ["."]:
+        for d in dirs or [rnpix.common.root()]:
             for x in rnpix.common.day_dirs(pykern.pkio.py_path(d)):
                 _one_day(x, k, o)
 

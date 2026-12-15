@@ -6,6 +6,7 @@
 
 from pykern.pkcollections import PKDict
 from pykern.pkdebug import pkdc, pkdlog, pkdp
+import rnpix.common
 import rnpix.database
 
 
@@ -13,10 +14,10 @@ def build(*dirs, db_path=None):
     """Replace the database with the days of dirs
 
     Args:
-        dirs (str): roots to search [.]
+        dirs (str): roots to search [$RNPIX_ROOT]
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
     """
-    rnpix.database.build(dirs or ["."], db_path)
+    rnpix.database.build(dirs or [rnpix.common.root()], db_path)
 
 
 def query(

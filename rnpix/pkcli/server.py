@@ -197,9 +197,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
 
         r = rnpix.database.search([query], self.server.db_path, limit=_LIMIT)
-        if self.server.ollama and query.strip() and len(r) < _LIMIT:
-            # days found by words come first, then those close in meaning
-            r += self._similar(query, [v.date for v in r], _LIMIT - len(r))
+        if not r and self.server.ollama and query.strip():
+            # words which no caption has, such as "festival" for "Mardi Gras"
+            r = self._similar(query, [], _LIMIT)
         self._reply(
             pykern.pkjson.dump_bytes([_row(v) for v in r]),
             "application/json",
