@@ -353,6 +353,7 @@ def test_interrupted_write(monkeypatch):
     from pykern.pkcollections import PKDict
     from rnpix import common
     import py.path
+    import rnpix.ollama
     import subprocess
 
     def _run(*args, **kwargs):
@@ -372,6 +373,9 @@ def test_interrupted_write(monkeypatch):
 
     r = subprocess.run
     monkeypatch.setattr(subprocess, "run", _run)
+    monkeypatch.setattr(
+        rnpix.ollama.Server, "embed", lambda self, texts, kind: [[1.0]] * len(texts)
+    )
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("x/2006/11-02")
         d.join("index.txt").write("a.jpg A pelican\n")
