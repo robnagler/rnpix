@@ -1,0 +1,92 @@
+"""test server
+
+:copyright: Copyright (c) 2026 Robert Nagler.  All Rights Reserved.
+:license: http://www.apache.org/licenses/LICENSE-2.0.html
+"""
+
+import contextlib
+
+
+def test_server(monkeypatch):
+    from pykern import pkio, pkjson, pkunit
+    import subprocess
+    import urllib.error
+    import urllib.request
+
+    def _convert(args, **kwargs):
+        pkio.write_text(args[-1].removeprefix("jpg:"), "converted")
+
+    def _get(path, **headers):
+        with urllib.request.urlopen(
+            urllib.request.Request(url + path, headers=headers)
+        ) as r:
+            return r.read()
+
+    def _status(path, **headers):
+        try:
+            _get(path, **headers)
+        except urllib.error.HTTPError as e:
+            return e.code
+        return 200
+
+    monkeypatch.setattr(subprocess, "check_call", _convert)
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("a/2006/11-02")
+        for n, v in (("a.jpg", "0123456789"), ("b.heic", "heic"), ("c.mov", "mov")):
+            d.join(n).write(v)
+        d.join("secret.jpg").write("secret")
+        d.join("index.txt").write(
+            "a.jpg A pelican\nb.heic A beach\nc.mov Waves\ngone.jpg Nothing\n",
+        )
+        with _server() as url:
+            pkunit.pkok(b"Search..." in _get("/"), "missing search box")
+            r = pkjson.load_any(_get("/search?q=bea"))
+            pkunit.pkeq("2006-11-02", r[0].date)
+            pkunit.pkeq("A beach", r[0].caption)
+            pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
+            pkunit.pkeq(3, len(r[0].thumbs))
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=bea+pel")))
+            r = _get("/day/2006-11-02").decode()
+            for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
+                pkunit.pkok(x in r, "missing={} in html={}", x, r)
+            pkunit.pkok("gone.jpg" not in r, "missing file in html={}", r)
+            pkunit.pkok("Search..." in r, "missing search box in html={}", r)
+            pkunit.pkeq(b"converted", _get("/thumb/2006-11-02/a.jpg"))
+            pkunit.pkeq(b"converted", _get("/view/2006-11-02/b.heic"))
+            pkunit.pkeq(b"0123456789", _get("/view/2006-11-02/a.jpg"))
+            pkunit.pkeq(b"234", _get("/view/2006-11-02/a.jpg", Range="bytes=2-4"))
+            pkunit.pkeq(b"89", _get("/view/2006-11-02/a.jpg", Range="bytes=-2"))
+            for x in (
+                "/view/2006-11-02/secret.jpg",
+                "/view/2006-11-02/..%2F..%2Fx.sqlite",
+                "/day/2007-01-01",
+            ):
+                pkunit.pkeq(404, _status(x))
+            pkunit.pkeq(403, _status("/", Host="example.com"))
+
+
+@contextlib.contextmanager
+def _server():
+    from rnpix import database
+    from rnpix.pkcli import server
+    import os
+    import signal
+
+    # macOS crashes a forked child which uses sqlite after its parent did,
+    # so only children touch the database
+    r, w = os.pipe()
+    if not (p := os.fork()):
+        try:
+            database.build(["a"], "x.sqlite")
+            s = server._server("cache", "x.sqlite", 0)
+            os.write(w, str(s.server_port).encode())
+            s.serve_forever()
+        finally:
+            os._exit(1)
+    os.close(w)
+    try:
+        yield "http://127.0.0.1:" + os.read(r, 100).decode()
+    finally:
+        os.close(r)
+        os.kill(p, signal.SIGKILL)
+        os.waitpid(p, 0)
