@@ -78,7 +78,17 @@ document.querySelectorAll("img[data-view]").forEach(function (i) {
 });
 
 q.value = new URLSearchParams(location.search).get("q") || "";
-q.oninput = search;
+// a word is finished at a space or return; clearing the box also shows the day
+q.oninput = function () {
+    if (!q.value.trim() || /\s$/.test(q.value)) {
+        search();
+    }
+};
+q.onkeydown = function (e) {
+    if (e.key === "Enter") {
+        search();
+    }
+};
 search();
 </script>
 </body>

@@ -54,6 +54,7 @@ def test_build_and_query():
             _day(x, "z.jpg A bird\n")
         _build()
         pkunit.pkeq(["2007-01-05 c.jpg", "2006-11-02 a.jpg"], _query("bird"))
+        pkunit.pkeq(["2007-01-05 c.jpg"], _query("birds"))
         pkunit.pkeq(["2006-11-02 a.jpg"], _query("pelican", "beach"))
         for x in ("2006", "200611", "20061102"):
             pkunit.pkeq(["2006-11-02 a.jpg"], _query(x))
@@ -71,3 +72,72 @@ def test_build_and_query():
         d.remove()
         _build()
         pkunit.pkeq([], _query("zebra"))
+
+
+def test_default_path(monkeypatch):
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("root/2006/11-02")
+        d.join("index.txt").write("a.jpg A pelican\n")
+        monkeypatch.setenv("RNPIX_ROOT", str(d.dirpath().dirpath()))
+        database.build([str(d.dirpath().dirpath())], None)
+        pkunit.pkok(
+            d.dirpath().dirpath().join("rnpix.sqlite").exists(),
+            "database not in RNPIX_ROOT",
+        )
+        pkunit.pkeq(
+            ["2006-11-02"], [v.date for v in database.search(["pelican"], None)]
+        )
+
+
+def test_contractions_and_stop_words():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    def _days(*words):
+        return [v.date for v in database.search(words, "x.sqlite")]
+
+    with pkunit.save_chdir_work():
+        for d, c in (
+            ("2006/11-02", "We haven't seen a pelican"),
+            ("2006/11-03", "Haven by the sea"),
+            ("2006/11-04", "Nobody's there, they'll wait"),
+        ):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(["2006-11-03"], _days("haven"))
+        # "have" is a prefix of "haven" now that 3 letters are enough
+        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("have"))
+        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("haven't"))
+        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("haven’t"))
+        pkunit.pkeq(["2006-11-02"], _days("have", "pelican"))
+        pkunit.pkeq(["2006-11-02"], _days("a", "the", "pelican"))
+        pkunit.pkeq(["2006-11-04"], _days("will", "wait"))
+
+
+def test_word_forms():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    def _days(*words):
+        return [v.date for v in database.search(words, "x.sqlite")]
+
+    with pkunit.save_chdir_work():
+        for d, c in (
+            ("2006/11-02", "Brown pelicans"),
+            ("2006/11-03", "A flowering carpet of geese"),
+            ("2006/11-04", "A flower"),
+        ):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
+        database.build(["a"], "x.sqlite")
+        # words of 3 letters or more match the start of a word
+        pkunit.pkeq(["2006-11-02"], _days("pelican"))
+        pkunit.pkeq(["2006-11-04", "2006-11-03"], _days("flower"))
+        # shorter words match whole words only
+        pkunit.pkeq(["2006-11-03"], _days("car"))
+        pkunit.pkeq(["2006-11-02"], _days("peli"))
+        pkunit.pkeq([], _days("ca"))
+        pkunit.pkeq([], _days("geese", "goose"))
+        pkunit.pkeq(["2006-11-03"], _days("geese"))

@@ -61,6 +61,45 @@ INDEX_LINE = re.compile(r"^([^\s:]+)\s*(.*)")
 
 MISSING_DESC = "?"
 
+STOP_WORDS = set(
+    (
+        # default lucene http://stackoverflow.com/questions/17527741/what-is-the-default-list-of-stopwords-used-in-lucenes-stopfilter
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "such",
+        "that",
+        "the",
+        "their",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "will",
+        "with",
+    )
+)
+
 _DAY_DIR = re.compile(r"/[12]\d{3}/\d\d-\d\d$")
 
 _YEAR = re.compile(r"^[12]\d{3}$")

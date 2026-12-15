@@ -17,8 +17,25 @@ import urllib.parse
 
 _DATE_TERM_RE = re.compile(r"^(?:19|20|18)\d\d(?:\d\d){0,2}$")
 
-# Outside the archive, so that Dropbox does not sync a database being written
-_DB_PATH = "~/.cache/rnpix/index.sqlite"
+# Applied in order. "n't" is not "not" for "can't", "won't", and "shan't"
+_CONTRACTIONS = tuple(
+    (re.compile(p), r)
+    for p, r in (
+        (r"\bcan't\b", "cannot"),
+        (r"\bwon't\b", "will not"),
+        (r"\bshan't\b", "shall not"),
+        (r"n't\b", " not"),
+        (r"'re\b", " are"),
+        (r"'ve\b", " have"),
+        (r"'ll\b", " will"),
+        (r"'d\b", " would"),
+        (r"'m\b", " am"),
+        # is or possessive, so no word
+        (r"'s\b", ""),
+    )
+)
+
+_PREFIX_MIN = 3
 
 _SCHEMA = """
 create table image(
@@ -29,7 +46,7 @@ create table image(
 create index image_day on image(day);
 create index image_date on image(date);
 create virtual table image_fts using fts5(
-    caption, keywords, tokenize="porter unicode61"
+    caption, keywords, tokenize="unicode61"
 );
 """
 
@@ -39,7 +56,7 @@ def build(dirs, db_path):
 
     Args:
         dirs (list): roots to search
-        db_path (str): database [~/.cache/rnpix/index.sqlite]
+        db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
     """
 
     def _write(path):
@@ -88,32 +105,35 @@ def search(
     limit=10,
     min_rating=None,
     near=None,
-    prefix=False,
 ):
     """Day folders matching all words, most recent first
 
     Args:
-        words (list): strings of words or dates
+        words (list): strings of words or dates; words of 3 letters or more
+            also match the start of longer words
         db_path (str): database
         camera (str): only images whose camera contains this
         km (float): distance for near [10]
         limit (int): folders [10]
         min_rating (int): only images rated at least this
         near (str): only images within km of "latitude,longitude"
-        prefix (bool): the last word may be incomplete [False]
 
     Returns:
         list: PKDict(caption, date, day, name) of the best image of each folder
     """
-    t = [t for w in words for t in re.split(r"\W+", w.lower()) if t]
+    t = [
+        x
+        for w in words
+        for x in re.split(r"\W+", _expand(w))
+        if x and x not in rnpix.common.STOP_WORDS
+    ]
     with _open(db_path) as c:
         return list(
             _search(
                 c,
-                terms=[PKDict(fts=f'"{x}"', text=x) for x in t],
+                terms=[PKDict(fts=_fts(x), text=x) for x in t],
                 facets=_facets(c, camera, float(km), min_rating, near),
                 limit=int(limit),
-                prefix=prefix,
             )
         )
 
@@ -144,8 +164,21 @@ def _build_day(cursor, day_dir):
         ).lastrowid
         cursor.execute(
             "insert into image_fts(rowid, caption, keywords) values (?, ?, ?)",
-            (i, r.caption, r.keywords),
+            (i, _expand(r.caption), r.keywords),
         )
+
+
+def _expand(text):
+    """Lowercase with contractions spelled out, which is how words are indexed"""
+    rv = text.lower().replace("\u2019", "'")
+    for p, r in _CONTRACTIONS:
+        rv = p.sub(r, rv)
+    return rv
+
+
+def _fts(word):
+    """Word as the start of longer words only if long enough to be specific"""
+    return f'"{word}"*' if len(word) >= _PREFIX_MIN else f'"{word}"'
 
 
 def _facets(cursor, camera, km, min_rating, near):
@@ -194,10 +227,12 @@ def _open(db_path):
 
 
 def _path(db_path):
-    return pykern.pkio.py_path(os.path.expanduser(db_path or _DB_PATH))
+    if db_path:
+        return pykern.pkio.py_path(db_path)
+    return rnpix.common.root().join("rnpix.sqlite")
 
 
-def _search(cursor, terms, facets, limit, prefix):
+def _search(cursor, terms, facets, limit):
     def _best(day):
         """Image matching the most terms, else the first of the day"""
         r = None
@@ -239,8 +274,6 @@ def _search(cursor, terms, facets, limit, prefix):
             )
         return rv
 
-    if prefix and terms:
-        terms[-1].fts += "*"
     d = _days("image where true", ())
     for t in terms:
         d &= _term(t)

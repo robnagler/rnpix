@@ -32,13 +32,13 @@ _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/
 _ROW = 10
 
 
-def default_command(cache_dir=None, db_path=None, port=8000):
+def default_command(cache_dir=None, db_path=None, port=1625):
     """Serve the archive indexed by `rnpix db build` on localhost
 
     Args:
         cache_dir (str): converted images [~/.cache/rnpix/web]
-        db_path (str): database [~/.cache/rnpix/index.sqlite]
-        port (int): to listen on [8000]
+        db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
+        port (int): to listen on [1625]
     """
     s = _server(cache_dir, db_path, int(port))
     pkdlog("http://localhost:{}", s.server_port)
@@ -190,12 +190,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
         self._reply(
             pykern.pkjson.dump_bytes(
-                [
-                    _row(v)
-                    for v in rnpix.database.search(
-                        [query], self.server.db_path, prefix=True
-                    )
-                ],
+                [_row(v) for v in rnpix.database.search([query], self.server.db_path)],
             ),
             "application/json",
         )

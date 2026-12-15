@@ -40,12 +40,12 @@ def test_server(monkeypatch):
         )
         with _server() as url:
             pkunit.pkok(b"Search..." in _get("/"), "missing search box")
-            r = pkjson.load_any(_get("/search?q=bea"))
+            r = pkjson.load_any(_get("/search?q=beach"))
             pkunit.pkeq("2006-11-02", r[0].date)
             pkunit.pkeq("A beach", r[0].caption)
             pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
             pkunit.pkeq(3, len(r[0].thumbs))
-            pkunit.pkeq([], pkjson.load_any(_get("/search?q=bea+pel")))
+            pkunit.pkeq([], pkjson.load_any(_get("/search?q=beach+zebra")))
             r = _get("/day/2006-11-02").decode()
             for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
