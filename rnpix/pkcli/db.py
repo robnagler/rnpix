@@ -20,41 +20,42 @@ _DATE_TERM_RE = re.compile(r"^(?:19|20|18)\d\d(?:\d\d){0,2}$")
 _DB_PATH = "~/.cache/rnpix/index.sqlite"
 
 _SCHEMA = """
-create table if not exists day(
-    path text primary key, date text, index_mtime real, meta_mtime real
+create table image(
+    id integer primary key, day text, date text, name text, ext text,
+    caption text, keywords text, rating integer, label text, latitude real,
+    longitude real, camera text
 );
-create table if not exists image(
-    id integer primary key, day text, name text, ext text, caption text,
-    keywords text, rating integer, label text, latitude real, longitude real,
-    camera text
-);
-create index if not exists image_day on image(day);
-create virtual table if not exists image_fts using fts5(
+create index image_day on image(day);
+create virtual table image_fts using fts5(
     caption, keywords, tokenize="porter unicode61"
 );
 """
 
 
 def build(*dirs, db_path=None):
-    """Update the database with days which changed
+    """Replace the database with the days of dirs
 
     Args:
         dirs (str): roots to search [.]
         db_path (str): database [~/.cache/rnpix/index.sqlite]
     """
-    with _open(db_path) as c:
-        for r in [pykern.pkio.py_path(d) for d in dirs or ["."]]:
-            s = set()
-            for d in rnpix.common.day_dirs(r):
-                s.add(str(d))
-                with c:
-                    _build_day(c, d, f"{d.dirpath().basename}-{d.basename}")
-                if not len(s) % 100:
-                    pkdlog("days={}", len(s))
+
+    def _write(path):
+        with contextlib.closing(sqlite3.connect(str(path))) as c:
+            c.executescript(_SCHEMA)
             with c:
-                for (p,) in c.execute("select path from day").fetchall():
-                    if p not in s and pykern.pkio.py_path(p).relto(r):
-                        _delete_day(c, p)
+                i = 0
+                for r in dirs or ["."]:
+                    for d in rnpix.common.day_dirs(pykern.pkio.py_path(r)):
+                        _build_day(c, d)
+                        i += 1
+                        if not i % 100:
+                            pkdlog("days={}", i)
+
+    p = _path(db_path)
+    pykern.pkio.mkdir_parent_only(p)
+    # queries see the old database until the new one is complete
+    pykern.pkio.atomic_write(p, writer=_write)
 
 
 def query(
@@ -77,7 +78,7 @@ def query(
     Returns:
         str: one line for each folder, with its best matching image and caption
     """
-    with _open(db_path) as c:
+    with contextlib.closing(sqlite3.connect(str(_path(db_path)))) as c:
         return "\n".join(
             f"{v.date} {v.name}: {v.caption}"
             for v in _search(
@@ -89,11 +90,7 @@ def query(
         )
 
 
-def _build_day(cursor, day_dir, date):
-    def _mtime(name):
-        p = day_dir.join(name)
-        return p.mtime() if p.exists() else None
-
+def _build_day(cursor, day_dir):
     def _rows():
         m = rnpix.common.meta_read(day_dir)
         for n, v in rnpix.common.index_captions(day_dir).items():
@@ -101,6 +98,7 @@ def _build_day(cursor, day_dir, date):
             yield PKDict(
                 camera=x.get("camera"),
                 caption=v or "",
+                date=f"{day_dir.dirpath().basename}-{day_dir.basename}",
                 day=str(day_dir),
                 ext=os.path.splitext(n)[1][1:].lower(),
                 keywords=" ".join(x.get("keywords", []) + x.get("subjects", [])),
@@ -111,16 +109,6 @@ def _build_day(cursor, day_dir, date):
                 rating=x.get("rating"),
             )
 
-    s = (_mtime("index.txt"), _mtime(rnpix.common.META_FILE))
-    if (
-        s
-        == cursor.execute(
-            "select index_mtime, meta_mtime from day where path = ?", (str(day_dir),)
-        ).fetchone()
-    ):
-        return
-    _delete_day(cursor, str(day_dir))
-    cursor.execute("insert into day values (?, ?, ?, ?)", (str(day_dir), date, *s))
     for r in _rows():
         i = cursor.execute(
             f"insert into image({','.join(r)}) values ({','.join('?' * len(r))})",
@@ -130,15 +118,6 @@ def _build_day(cursor, day_dir, date):
             "insert into image_fts(rowid, caption, keywords) values (?, ?, ?)",
             (i, r.caption, r.keywords),
         )
-
-
-def _delete_day(cursor, path):
-    cursor.execute(
-        "delete from image_fts where rowid in (select id from image where day = ?)",
-        (path,),
-    )
-    cursor.execute("delete from image where day = ?", (path,))
-    cursor.execute("delete from day where path = ?", (path,))
 
 
 def _facets(cursor, camera, km, min_rating, near):
@@ -175,13 +154,8 @@ def _facets(cursor, camera, km, min_rating, near):
     return rv
 
 
-@contextlib.contextmanager
-def _open(db_path):
-    p = pykern.pkio.py_path(os.path.expanduser(db_path or _DB_PATH))
-    pykern.pkio.mkdir_parent_only(p)
-    with contextlib.closing(sqlite3.connect(str(p))) as c:
-        c.executescript(_SCHEMA)
-        yield c
+def _path(db_path):
+    return pykern.pkio.py_path(os.path.expanduser(db_path or _DB_PATH))
 
 
 def _search(cursor, terms, facets, limit):
@@ -206,10 +180,10 @@ def _search(cursor, terms, facets, limit):
         )
 
     def _days(sql, values):
+        """Date and path of each day"""
         return set(
-            r[0]
-            for r in cursor.execute(
-                f"select distinct image.day from {sql} and {facets.sql}",
+            cursor.execute(
+                f"select distinct image.date, image.day from {sql} and {facets.sql}",
                 (*values, *facets.args),
             )
         )
@@ -222,22 +196,13 @@ def _search(cursor, terms, facets, limit):
         )
         if _DATE_TERM_RE.search(term):
             rv |= _days(
-                """image join day on day.path = image.day
-                where replace(day.date, '-', '') like ?""",
-                (term + "%",),
+                "image where replace(image.date, '-', '') like ?", (term + "%",)
             )
         return rv
 
     d = _days("image where true", ())
     for t in terms:
         d &= _term(t)
-    for p, v in sorted(
-        (
-            (p, cursor.execute("select date from day where path = ?", (p,)).fetchone())
-            for p in d
-        ),
-        key=lambda x: (x[1], x[0]),
-        reverse=True,
-    )[:limit]:
+    for v, p in sorted(d, reverse=True)[:limit]:
         n, c = _best(p)
-        yield PKDict(caption=c, date=v[0], day=p, name=n)
+        yield PKDict(caption=c, date=v, day=p, name=n)

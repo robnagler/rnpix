@@ -10,7 +10,6 @@ def test_build_and_query():
     from pykern.pkcollections import PKDict
     from rnpix import common
     from rnpix.pkcli import db
-    import os
     import re
 
     def _day(path, index, **images):
@@ -66,7 +65,6 @@ def test_build_and_query():
         pkunit.pkeq(["2006-11-02 a.jpg"], _query(near="40.01,-105.01"))
         pkunit.pkeq([], _query(near="41,-105"))
         d.join("index.txt").write("c.jpg A zebra\n")
-        os.utime(d.join("index.txt"), (1, 1))
         _build()
         pkunit.pkeq(["2007-01-05 c.jpg"], _query("zebra"))
         pkunit.pkeq(["2006-11-02 a.jpg"], _query("bird"))
