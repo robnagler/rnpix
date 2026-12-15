@@ -197,9 +197,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
 
         r = rnpix.database.search([query], self.server.db_path, limit=_LIMIT)
-        if not r and self.server.ollama and query.strip():
+        if not r and self.server.ollama:
             # words which no caption has, such as "festival" for "Mardi Gras"
-            r = self._similar(query, [], _LIMIT)
+            r = self._similar(query)
         self._reply(
             pykern.pkjson.dump_bytes([_row(v) for v in r]),
             "application/json",
@@ -219,14 +219,25 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             "application/json",
         )
 
-    def _similar(self, query, exclude, limit):
-        if not rnpix.database.has_embeddings(self.server.db_path):
+    def _similar(self, query):
+        d, w = rnpix.database.query_parts(query)
+        # a date alone is not a meaning, so there is nothing to compare
+        if not w or not rnpix.database.has_embeddings(self.server.db_path):
+            return []
+        try:
+            v = self.server.ollama.embed([" ".join(w)], "query")[0]
+        except (AssertionError, OSError) as e:
+            pkdlog(
+                "search by meaning needs ollama with {}: {}",
+                rnpix.ollama.EMBED_MODEL,
+                e,
+            )
             return []
         return rnpix.database.similar(
-            self.server.ollama.embed([query], "query")[0],
+            v,
             self.server.db_path,
-            exclude=exclude,
-            limit=limit,
+            dates=d,
+            limit=_LIMIT,
             min_score=self.server.min_score,
         )
 
@@ -239,8 +250,8 @@ def _exists(image):
 
 
 def _server(cache_dir, db_path, min_score, ollama, port):
-    # fail now, not on the first request, if there is no database
-    rnpix.database.search([], db_path, limit=1)
+    # fail now, not on the first request, if there is no usable database
+    rnpix.database.check(db_path)
     rv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     rv.cache_dir = os.path.expanduser(cache_dir or _CACHE_DIR)
     rv.db_path = db_path

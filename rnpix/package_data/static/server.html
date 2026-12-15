@@ -21,8 +21,10 @@ figure img, video { max-width: 100%; }
 </style>
 </head>
 <body>
-<input id="q" type="text" placeholder="Search..." autofocus>
-<div id="words"></div>
+<input id="q" type="text" placeholder="Search..." autofocus role="combobox"
+    aria-label="Search" aria-autocomplete="list" aria-controls="words"
+    aria-expanded="false">
+<div id="words" role="listbox" aria-label="Words"></div>
 <div id="results"></div>
 <div id="day"><!--day--></div>
 <script>
@@ -65,7 +67,7 @@ function clear() {
     ++typing;
     choices = [];
     sel = -1;
-    wordsBox.replaceChildren();
+    show_choices();
 }
 
 function move(by) {
@@ -75,9 +77,18 @@ function move(by) {
 }
 
 function show_choices() {
+    q.setAttribute("aria-expanded", choices.length ? "true" : "false");
+    if (sel >= 0) {
+        q.setAttribute("aria-activedescendant", "word" + sel);
+    } else {
+        q.removeAttribute("aria-activedescendant");
+    }
     wordsBox.replaceChildren(...choices.map(function (x, i) {
         var d = document.createElement("div");
         d.className = i === sel ? "sel" : "";
+        d.id = "word" + i;
+        d.setAttribute("role", "option");
+        d.setAttribute("aria-selected", i === sel ? "true" : "false");
         d.textContent = x;
         d.onmousedown = function (e) {
             // keep the focus in the box
@@ -90,10 +101,11 @@ function show_choices() {
 
 // completions of the word being typed; they are only offered, never searched
 function suggest() {
-    var n = ++typing;
+    // choices for the old text must not be selectable while new ones load
+    clear();
+    var n = typing;
     var m = /(^|\s)(\S+)$/.exec(q.value);
     if (!m) {
-        clear();
         return;
     }
     fetch("/suggest?q=" + encodeURIComponent(q.value))

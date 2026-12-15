@@ -14,6 +14,8 @@ import pykern.pkio
 import re
 import rnpix.common
 import sqlite3
+import threading
+import unicodedata
 import urllib.parse
 
 _DATE_TERM_RE = re.compile(r"^(?:19|20|18)\d\d(?:\d\d){0,2}$")
@@ -36,6 +38,8 @@ _CONTRACTIONS = tuple(
     )
 )
 
+_LOCK = threading.Lock()
+
 _VECTORS = PKDict()
 
 _SCHEMA = """
@@ -49,7 +53,7 @@ create index image_date on image(date);
 create virtual table image_fts using fts5(
     caption, keywords, tokenize="unicode61"
 );
-create virtual table image_vocab using fts5vocab(image_fts, "row");
+create virtual table image_vocab using fts5vocab(image_fts, "instance");
 """
 
 
@@ -99,7 +103,7 @@ def day(date, db_path):
         ]
 
 
-def similar(vector, db_path, limit=10, min_score=0.6, exclude=()):
+def similar(vector, db_path, limit=10, min_score=0.6, dates=()):
     """Day folders with a caption close in meaning, most recent first
 
     Args:
@@ -107,7 +111,7 @@ def similar(vector, db_path, limit=10, min_score=0.6, exclude=()):
         db_path (str): database
         limit (int): folders [10]
         min_score (float): cosine of the closest caption of a folder [0.6]
-        exclude (iterable): dates to leave out
+        dates (iterable): years, months, or days, which the folder must be in
 
     Returns:
         list: PKDict(caption, date, day, name) of the closest image of each folder
@@ -119,9 +123,22 @@ def similar(vector, db_path, limit=10, min_score=0.6, exclude=()):
     rv = PKDict()
     for i in numpy.nonzero(s >= min_score)[0]:
         r = m.rows[i]
-        if r.date not in exclude and (r.date not in rv or s[i] > rv[r.date].score):
+        if all(r.date.replace("-", "").startswith(d) for d in dates) and (
+            r.date not in rv or s[i] > rv[r.date].score
+        ):
             rv[r.date] = PKDict(r, score=float(s[i]))
     return [rv[d] for d in sorted(rv, reverse=True)[:limit]]
+
+
+def check(db_path):
+    """Raise if the database was not made by this version of `build`"""
+    with _open(db_path) as c:
+        t = {r[0] for r in c.execute("select name from sqlite_master")}
+        e = {r[1] for r in c.execute("pragma table_info(image)")}
+    if "image_vocab" not in t or "embedding" not in e:
+        raise AssertionError(
+            f"database={_path(db_path)} is from an older version; run rnpix db build"
+        )
 
 
 def complete(prefix, db_path, words=(), limit=10):
@@ -136,36 +153,49 @@ def complete(prefix, db_path, words=(), limit=10):
     Returns:
         list: words, in the most folders first
     """
-    p = _expand(prefix).strip()
+    p = _fold(_expand(prefix).strip())
     if not p or re.search(r"\W", p):
         return []
     with _open(db_path) as c:
-        t = _terms(words)
-        if not t:
-            return [
-                r[0]
-                for r in c.execute(
-                    """select term from image_vocab where term > ? and term < ?
-                    and term != ? order by doc desc, term limit ?""",
-                    (p, p + "\U0010ffff", p, limit),
-                )
-            ]
-        d = {x[1] for x in _matching(c, t, _facets(c, None, 10.0, None, None))}
-        rv = {}
-        for day, caption, keywords in c.execute(
-            """select image.day, image.caption, image.keywords from image_fts
-            join image on image.id = image_fts.rowid where image_fts match ?""",
-            (f'"{p}"*',),
-        ):
-            if day in d:
-                for w in re.split(r"\W+", _expand(f"{caption} {keywords}")):
-                    if w.startswith(p) and w != p:
-                        rv.setdefault(w, set()).add(day)
-        return sorted(rv, key=lambda w: (-len(rv[w]), w))[:limit]
+        j = ""
+        if t := _terms(words):
+            # temp tables are allowed in a read only database
+            c.execute("create temp table matching(day text primary key)")
+            c.executemany(
+                "insert into matching values (?)",
+                [(x[1],) for x in _matching(c, t, _facets(c, None, 10.0, None, None))],
+            )
+            j = "join matching on matching.day = image.day"
+        return [
+            r[0]
+            for r in c.execute(
+                f"""select term from image_vocab join image on image.id = doc {j}
+                where term > ? and term < ? and term != ?
+                group by term order by count(distinct image.day) desc, term
+                limit ?""",
+                (p, p + "\U0010ffff", p, limit),
+            )
+        ]
 
 
 def has_embeddings(db_path):
     return bool(_vectors(db_path).rows)
+
+
+def query_parts(query):
+    """Split a query into the dates which filter and the words which are searched
+
+    Args:
+        query (str): what was typed
+
+    Returns:
+        tuple: list of years, months, and days; list of other words
+    """
+    t = _terms([query])
+    return (
+        [x.text for x in t if _DATE_TERM_RE.search(x.text)],
+        [x.text for x in t if not _DATE_TERM_RE.search(x.text)],
+    )
 
 
 def search(
@@ -212,9 +242,10 @@ def _build_day(cursor, day_dir):
                 caption=v or "",
                 date=f"{day_dir.dirpath().basename}-{day_dir.basename}",
                 day=str(day_dir),
+                # an embedding describes the caption it was made from
                 embedding=(
                     rnpix.common.embedding_blob(x.embedding)
-                    if "embedding" in x
+                    if "embedding" in x and x.get("caption") == v
                     else None
                 ),
                 ext=os.path.splitext(n)[1][1:].lower(),
@@ -233,7 +264,7 @@ def _build_day(cursor, day_dir):
         ).lastrowid
         cursor.execute(
             "insert into image_fts(rowid, caption, keywords) values (?, ?, ?)",
-            (i, _expand(r.caption), r.keywords),
+            (i, _expand(r.caption), _expand(r.keywords)),
         )
 
 
@@ -243,6 +274,13 @@ def _expand(text):
     for p, r in _CONTRACTIONS:
         rv = p.sub(r, rv)
     return rv
+
+
+def _fold(text):
+    """Without accents, which is how the tokenizer indexes words"""
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
+    )
 
 
 def _fts(word):
@@ -313,25 +351,27 @@ def _vectors(db_path):
     """Embeddings of the database, read again only when the database changes"""
     p = _path(db_path)
     k = (str(p), p.mtime())
-    if (rv := _VECTORS.get(k)) is None:
-        with _open(db_path) as c:
-            r = c.execute(
-                """select date, day, name, caption, embedding from image
-                where embedding is not null"""
-            ).fetchall()
-        rv = _VECTORS[k] = PKDict(
-            matrix=(
-                numpy.vstack([numpy.frombuffer(v[4], dtype="<f2") for v in r]).astype(
-                    "float32"
-                )
-                if r
-                else None
-            ),
-            rows=[PKDict(zip(("date", "day", "name", "caption"), v)) for v in r],
-        )
-        # only the latest database is of use
-        for x in [x for x in _VECTORS if x != k]:
-            del _VECTORS[x]
+    # requests are in threads, so one loads the matrix and the rest wait for it
+    with _LOCK:
+        if (rv := _VECTORS.get(k)) is None:
+            with _open(db_path) as c:
+                r = c.execute(
+                    """select date, day, name, caption, embedding from image
+                    where embedding is not null"""
+                ).fetchall()
+            rv = PKDict(
+                matrix=(
+                    numpy.vstack(
+                        [numpy.frombuffer(v[4], dtype="<f2") for v in r]
+                    ).astype("float32")
+                    if r
+                    else None
+                ),
+                rows=[PKDict(zip(("date", "day", "name", "caption"), v)) for v in r],
+            )
+            # only the latest database is of use
+            _VECTORS.clear()
+            _VECTORS[k] = rv
     return rv
 
 

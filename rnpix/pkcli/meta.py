@@ -299,7 +299,11 @@ def _one_day(day_dir, keyworder, ollama):
 
     def _without_caption(entry):
         return PKDict(
-            {k: v for k, v in entry.items() if k not in ("caption", "keywords")}
+            {
+                k: v
+                for k, v in entry.items()
+                if k not in ("caption", "embedding", "keywords")
+            }
         )
 
     old = rnpix.common.meta_read(day_dir)

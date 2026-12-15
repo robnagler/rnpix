@@ -9,6 +9,7 @@ from pykern.pkdebug import pkdc, pkdlog, pkdp
 import math
 import pykern.pkjson
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -24,7 +25,9 @@ class Server:
     """Ollama server, which is started on first use and stopped on exit"""
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._process = None
+        self._ready = False
 
     def __enter__(self):
         return self
@@ -60,14 +63,19 @@ class Server:
 
     def post(self, endpoint, payload):
         self._start()
-        with urllib.request.urlopen(
-            urllib.request.Request(
-                _URL + endpoint,
-                data=pykern.pkjson.dump_bytes(payload),
-                headers={"Content-Type": "application/json"},
-            ),
-        ) as r:
-            return pykern.pkjson.load_any(r.read())
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(
+                    _URL + endpoint,
+                    data=pykern.pkjson.dump_bytes(payload),
+                    headers={"Content-Type": "application/json"},
+                ),
+            ) as r:
+                return pykern.pkjson.load_any(r.read())
+        except OSError:
+            # it may have stopped, so the next call checks again
+            self._ready = False
+            raise
 
     def _is_up(self):
         try:
@@ -77,20 +85,33 @@ class Server:
             return False
 
     def _start(self):
-        if self._process or self._is_up():
+        if self._ready:
             return
+        # requests are in threads; the rest wait until the first has Ollama up
+        with self._lock:
+            if self._ready:
+                return
+            if not self._is_up():
+                self._launch()
+            self._ready = True
+
+    def _launch(self):
         pkdlog("starting ollama serve")
-        self._process = subprocess.Popen(
+        p = subprocess.Popen(
             ["ollama", "serve"],
             stderr=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
         )
         for _ in range(100):
             if self._is_up():
+                self._process = p
                 return
-            if self._process.poll() is not None:
+            if p.poll() is not None:
                 break
             time.sleep(0.1)
+        # so that a later request tries again
+        p.terminate()
+        p.wait()
         raise AssertionError(
-            f"ollama serve did not start exit={self._process.poll()}; run it to see why"
+            f"ollama serve did not start exit={p.returncode}; run it to see why"
         )

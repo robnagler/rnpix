@@ -186,7 +186,7 @@ def test_similar():
         pkjson.dump_pretty(
             PKDict(
                 images={
-                    n: PKDict(embedding=common.embedding_pack(v))
+                    n: PKDict(caption=n, embedding=common.embedding_pack(v))
                     for n, v in embeddings.items()
                 },
                 version=common.META_VERSION,
@@ -213,7 +213,15 @@ def test_similar():
         )
         pkunit.pkeq([("2006-11-03", "d")], _similar([1.0, 0.0], limit=1))
         pkunit.pkeq([("2006-11-02", "a")], _similar([1.0, 0.0], min_score=0.9))
-        pkunit.pkeq([("2006-11-02", "a")], _similar([1.0, 0.0], exclude=["2006-11-03"]))
+        # dates filter
+        pkunit.pkeq(
+            [("2006-11-03", "d"), ("2006-11-02", "a")],
+            _similar([1.0, 0.0], dates=["200611"]),
+        )
+        pkunit.pkeq(
+            [("2006-11-02", "a")], _similar([1.0, 0.0], dates=["2006", "20061102"])
+        )
+        pkunit.pkeq([], _similar([1.0, 0.0], dates=["2007"]))
         pkunit.pkeq([], _similar([0.0, -1.0]))
 
 
@@ -226,3 +234,90 @@ def test_no_embeddings():
         database.build(["a"], "x.sqlite")
         pkunit.pkok(not database.has_embeddings("x.sqlite"), "has embeddings")
         pkunit.pkeq([], database.similar([1.0, 0.0], "x.sqlite"))
+
+
+def test_stale_embedding():
+    from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common, database
+
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("a/2006/11-02")
+        # the caption was edited after meta made the embedding
+        d.join("index.txt").write("a.jpg New caption\nb.jpg Same\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={
+                    n: PKDict(caption=c, embedding=common.embedding_pack([1.0, 0.0]))
+                    for n, c in (("a.jpg", "Old caption"), ("b.jpg", "Same"))
+                },
+                version=common.META_VERSION,
+            ),
+            filename=d.join(common.META_FILE),
+        )
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            ["b.jpg"],
+            [v.name for v in database.similar([1.0, 0.0], "x.sqlite")],
+        )
+
+
+def test_complete_normalized():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        for d, c in (
+            ("2006/11-02", "Paris caf\u00e9s bench bench bench"),
+            ("2006/11-03", "A bend"),
+            ("2006/11-04", "Another bend"),
+            ("2006/11-05", "Caf\u00e9 society"),
+        ):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
+        database.build(["a"], "x.sqlite")
+        # the most folders first, not the most images
+        pkunit.pkeq(["bend", "bench"], database.complete("be", "x.sqlite"))
+        # accents are not in the index, with or without other words
+        pkunit.pkeq(
+            ["cafes"], database.complete("Caf\u00e9", "x.sqlite", words=["paris"])
+        )
+        pkunit.pkeq(["cafes"], database.complete("caf", "x.sqlite", words=["paris"]))
+        pkunit.pkeq(["cafe", "cafes"], database.complete("caf", "x.sqlite"))
+
+
+def test_keywords_normalized():
+    from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common, database
+
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("a/2006/11-02")
+        d.join("index.txt").write("a.jpg A line\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={"a.jpg": PKDict(subjects=["Can't wait"])},
+                version=common.META_VERSION,
+            ),
+            filename=d.join(common.META_FILE),
+        )
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            ["2006-11-02"],
+            [v.date for v in database.search(["can't wait"], "x.sqlite")],
+        )
+
+
+def test_check():
+    from pykern import pkunit
+    from rnpix import database
+    import sqlite3
+
+    with pkunit.save_chdir_work():
+        database.build(["a"], "x.sqlite")
+        database.check("x.sqlite")
+        c = sqlite3.connect("old.sqlite")
+        c.execute("create table image(id integer primary key, day text)")
+        c.commit()
+        c.close()
+        with pkunit.pkexcept("rnpix db build"):
+            database.check("old.sqlite")

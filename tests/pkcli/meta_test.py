@@ -96,6 +96,19 @@ def test_default_command(monkeypatch):
         d.join("index.txt").write("a.jpg A white pelican\n")
         meta.default_command(model="qwen3:8b")
         pkunit.pkeq("A white pelican", captions[-1])
+        d.join("index.txt").write("a.jpg ?\n")
+        meta.default_command(model="qwen3:8b")
+        # nothing of the caption is left to be found by
+        pkunit.pkeq(
+            [],
+            [
+                k
+                for k in ("caption", "embedding", "keywords")
+                if k in common.meta_read(d)["a.jpg"]
+            ],
+        )
+        d.join("index.txt").write("a.jpg A white pelican\n")
+        meta.default_command(model="qwen3:8b")
         pkunit.pkeq("search_document: A white pelican", embedded[-1])
         pkunit.pkeq(5, common.meta_read(d)["a.jpg"].rating)
         indexer.default_command()
@@ -294,3 +307,42 @@ def test_claude_error(monkeypatch):
         _reply(c, o)
         with pkunit.pkexcept(x):
             meta._Claude("haiku").keywords(["A pelican"])
+
+
+def test_start_ollama_threads(monkeypatch):
+    from pykern import pkio, pkunit
+    import contextlib
+    import rnpix.ollama
+    import threading
+    import urllib.error
+    import urllib.request
+
+    @contextlib.contextmanager
+    def _urlopen(url):
+        if not os.path.exists("started"):
+            raise urllib.error.URLError("refused")
+        yield
+
+    monkeypatch.setattr(urllib.request, "urlopen", _urlopen)
+    with pkunit.save_chdir_work():
+        pkio.write_text(
+            "ollama",
+            "#!/bin/sh\necho x >> launches\nsleep 1\ntouch started\nexec sleep 60\n",
+        )
+        os.chmod("ollama", 0o755)
+        monkeypatch.setenv("PATH", os.getcwd() + os.pathsep + os.environ["PATH"])
+        with rnpix.ollama.Server() as o:
+            ready = []
+
+            def _start():
+                o._start()
+                # a request which returns is one whose server is up
+                ready.append(os.path.exists("started"))
+
+            t = [threading.Thread(target=_start) for _ in range(4)]
+            for x in t:
+                x.start()
+            for x in t:
+                x.join()
+            pkunit.pkeq([True] * 4, ready)
+            pkunit.pkeq(1, len(pkio.read_text("launches").splitlines()))
