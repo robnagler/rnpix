@@ -61,6 +61,10 @@ INDEX_LINE = re.compile(r"^([^\s:]+)\s*(.*)")
 
 MISSING_DESC = "?"
 
+_DAY_DIR = re.compile(r"/[12]\d{3}/\d\d-\d\d$")
+
+_YEAR = re.compile(r"^[12]\d{3}$")
+
 META_FILE = "meta.json"
 
 META_VERSION = 1
@@ -90,6 +94,26 @@ def date_time_parse(path):
     else:
         return None
     return datetime.datetime(*list(map(int, d)))
+
+
+def day_dirs(root):
+    """Day directories with an index.txt in an archive, year, or day
+
+    Only yyyy/mm-dd at the top of root is searched.
+
+    Args:
+        root (py.path): archive, year, or day directory
+
+    Returns:
+        list: py.path of each day
+    """
+    if _DAY_DIR.search(str(root)):
+        p = ""
+    elif _YEAR.search(root.basename):
+        p = "[0-9][0-9]-[0-9][0-9]/"
+    else:
+        p = "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
+    return [f.dirpath() for f in pykern.pkio.sorted_glob(root.join(p + "index.txt"))]
 
 
 def exif_image(readable):
@@ -137,6 +161,24 @@ def exif_set(readable, path=None, date_time=None, description=None):
         e.image_description = description
     path.write(e.get_file(), "wb")
     return date_time
+
+
+def index_captions(day_dir):
+    """Names in index.txt and their captions, without checking files exist
+
+    Args:
+        day_dir (py.path): day directory
+
+    Returns:
+        PKDict: image name to caption, which is None if missing
+    """
+    rv = PKDict()
+    for l in pykern.pkio.read_text(day_dir.join("index.txt")).splitlines():
+        if l.startswith("#") or not (m := INDEX_LINE.search(l.rstrip())):
+            continue
+        n, c = m.groups()
+        rv[n] = rv.get(n) or (None if c in ("", MISSING_DESC) else c)
+    return rv
 
 
 def index_parse(path=None):
