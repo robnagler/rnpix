@@ -346,3 +346,48 @@ def test_start_ollama_threads(monkeypatch):
                 x.join()
             pkunit.pkeq([True] * 4, ready)
             pkunit.pkeq(1, len(pkio.read_text("launches").splitlines()))
+
+
+def test_interrupted_write(monkeypatch):
+    from pykern import pkcli, pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common
+    import py.path
+    import subprocess
+
+    def _run(*args, **kwargs):
+        if args[0][0] != "claude":
+            return r(*args, **kwargs)
+        return subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout=pkjson.dump_bytes(
+                PKDict(
+                    structured_output=PKDict(
+                        images=[PKDict(id="0", keywords=["bird"])],
+                    ),
+                ),
+            ),
+        )
+
+    r = subprocess.run
+    monkeypatch.setattr(subprocess, "run", _run)
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("x/2006/11-02")
+        d.join("index.txt").write("a.jpg A pelican\n")
+        pkcli.main("rnpix", ["rnpix", "meta", "x"])
+        before = d.join(common.META_FILE).read()
+        d.join("index.txt").write("a.jpg A heron\n")
+        with monkeypatch.context() as m:
+            # an interrupt after the new contents are written, before they replace
+            m.setattr(
+                py.path.local,
+                "rename",
+                lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()),
+            )
+            with pytest.raises(KeyboardInterrupt):
+                pkcli.main("rnpix", ["rnpix", "meta", "x"])
+        pkunit.pkeq(before, d.join(common.META_FILE).read())
+        pkunit.pkeq(
+            ["index.txt", common.META_FILE], sorted(x.basename for x in d.listdir())
+        )
