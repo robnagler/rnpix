@@ -15,6 +15,7 @@ import pykern.pkresource
 import re
 import rnpix.common
 import rnpix.database
+import rnpix.ollama
 import rnpix.render
 import shutil
 import urllib.parse
@@ -28,21 +29,26 @@ _FIGURE_HTML = (
 
 _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/png")
 
+# Folders in the results of a search
+_LIMIT = 10
+
 # Thumbnails in a search result
 _ROW = 10
 
 
-def default_command(cache_dir=None, db_path=None, port=1625):
+def default_command(cache_dir=None, db_path=None, min_score=0.6, port=1625):
     """Serve the archive indexed by `rnpix db build` on localhost
 
     Args:
         cache_dir (str): converted images [~/.cache/rnpix/web]
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
+        min_score (float): how close in meaning a caption must be [0.6]
         port (int): to listen on [1625]
     """
-    s = _server(cache_dir, db_path, int(port))
-    pkdlog("http://localhost:{}", s.server_port)
-    s.serve_forever()
+    with rnpix.ollama.Server() as o:
+        s = _server(cache_dir, db_path, float(min_score), o, int(port))
+        pkdlog("http://localhost:{}", s.server_port)
+        s.serve_forever()
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -62,6 +68,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._page("")
         if p == ["search"]:
             return self._search(urllib.parse.parse_qs(u.query).get("q", [""])[0])
+        if p == ["suggest"]:
+            return self._suggest(urllib.parse.parse_qs(u.query).get("q", [""])[0])
         if len(p) == 2 and p[0] == "day":
             return self._day(p[1])
         if len(p) == 3 and p[0] in ("thumb", "view"):
@@ -188,11 +196,32 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 thumbs=[_url("thumb", result.date, n) for n in r[:_ROW]],
             )
 
+        r = rnpix.database.search([query], self.server.db_path, limit=_LIMIT)
+        if self.server.ollama and query.strip() and len(r) < _LIMIT:
+            # days found by words come first, then those close in meaning
+            r += self._similar(query, [v.date for v in r], _LIMIT - len(r))
+        self._reply(
+            pykern.pkjson.dump_bytes([_row(v) for v in r]),
+            "application/json",
+        )
+
+    def _suggest(self, prefix):
         self._reply(
             pykern.pkjson.dump_bytes(
-                [_row(v) for v in rnpix.database.search([query], self.server.db_path)],
+                rnpix.database.complete(prefix, self.server.db_path),
             ),
             "application/json",
+        )
+
+    def _similar(self, query, exclude, limit):
+        if not rnpix.database.has_embeddings(self.server.db_path):
+            return []
+        return rnpix.database.similar(
+            self.server.ollama.embed([query], "query")[0],
+            self.server.db_path,
+            exclude=exclude,
+            limit=limit,
+            min_score=self.server.min_score,
         )
 
 
@@ -203,12 +232,14 @@ def _exists(image):
     )
 
 
-def _server(cache_dir, db_path, port):
+def _server(cache_dir, db_path, min_score, ollama, port):
     # fail now, not on the first request, if there is no database
     rnpix.database.search([], db_path, limit=1)
     rv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     rv.cache_dir = os.path.expanduser(cache_dir or _CACHE_DIR)
     rv.db_path = db_path
+    rv.min_score = min_score
+    rv.ollama = ollama
     return rv
 
 

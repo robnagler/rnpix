@@ -7,6 +7,7 @@
 import os
 import pytest
 import shutil
+import struct
 
 
 @pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool not available")
@@ -22,13 +23,22 @@ def test_default_command(monkeypatch):
     import urllib.request
 
     captions = []
+    embedded = []
 
     @contextlib.contextmanager
     def _urlopen(request):
         if isinstance(request, str):
             yield io.BytesIO()
             return
-        captions.append(pkjson.load_any(request.data).prompt.split("Caption: ")[1])
+        d = pkjson.load_any(request.data)
+        if request.full_url.endswith("/embed"):
+            embedded.extend(d.input)
+            # not of length 1, so that the vector is seen to be made so
+            yield io.BytesIO(
+                pkjson.dump_bytes(PKDict(embeddings=[[3, 4]] * len(d.input)))
+            )
+            return
+        captions.append(d.prompt.split("Caption: ")[1])
         yield io.BytesIO(
             pkjson.dump_bytes(
                 PKDict(
@@ -65,8 +75,17 @@ def test_default_command(monkeypatch):
         pkunit.pkeq("2006-11-02T12:00:00", m["b.jpg"].date)
         pkunit.pkeq(["b.dng", "b.jpg"], sorted(m["b.jpg"].files))
         pkunit.pkeq(["A brown pelican", "A heron"], captions)
+        pkunit.pkeq(
+            ["search_document: A brown pelican", "search_document: A heron"], embedded
+        )
+        pkunit.pkeq(common.embedding_pack([0.6, 0.8]), m["a.jpg"].embedding)
+        pkunit.pkeq(
+            common.embedding_blob(m["a.jpg"].embedding), struct.pack("<2e", 0.6, 0.8)
+        )
+        pkunit.pkok("embedding" not in m["b.jpg"], "no caption, so no embedding")
         meta.default_command(model="qwen3:8b")
         pkunit.pkeq(2, len(captions))
+        pkunit.pkeq(2, len(embedded))
         subprocess.check_call(
             ["exiftool", "-q", "-overwrite_original", "-Rating=5", d.join("a.xmp")],
         )
@@ -76,6 +95,7 @@ def test_default_command(monkeypatch):
         d.join("index.txt").write("a.jpg A white pelican\n")
         meta.default_command(model="qwen3:8b")
         pkunit.pkeq("A white pelican", captions[-1])
+        pkunit.pkeq("search_document: A white pelican", embedded[-1])
         pkunit.pkeq(5, common.meta_read(d)["a.jpg"].rating)
         indexer.default_command()
         pkunit.pkok(
@@ -109,17 +129,17 @@ def test_claude(monkeypatch):
         )
 
     monkeypatch.setattr(subprocess, "run", _run)
-    with meta._keyworder("haiku") as k:
-        pkunit.pkeq(
-            {"A dog": ["pet"], "A pelican": ["bird", "sea"]},
-            k.keywords(["A pelican", "A dog"]),
-        )
+    pkunit.pkeq(
+        {"A dog": ["pet"], "A pelican": ["bird", "sea"]},
+        meta._Claude("haiku").keywords(["A pelican", "A dog"]),
+    )
 
 
 def test_cli_model(monkeypatch):
     from pykern import pkcli, pkio, pkjson, pkunit
     from pykern.pkcollections import PKDict
     from rnpix import common
+    import rnpix.ollama
     import subprocess
 
     def _run(*args, **kwargs):
@@ -140,6 +160,9 @@ def test_cli_model(monkeypatch):
 
     r = subprocess.run
     monkeypatch.setattr(subprocess, "run", _run)
+    monkeypatch.setattr(
+        rnpix.ollama.Server, "embed", lambda self, texts, kind: [[1.0]] * len(texts)
+    )
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("x/2006/11-02")
         d.join("index.txt").write("a.jpg A pelican\n")
@@ -149,8 +172,8 @@ def test_cli_model(monkeypatch):
 
 def test_start_ollama(monkeypatch):
     from pykern import pkio, pkunit
-    from rnpix.pkcli import meta
     import contextlib
+    import rnpix.ollama
     import urllib.error
     import urllib.request
 
@@ -165,7 +188,7 @@ def test_start_ollama(monkeypatch):
         pkio.write_text("ollama", "#!/bin/sh\ntouch started\nexec sleep 60\n")
         os.chmod("ollama", 0o755)
         monkeypatch.setenv("PATH", os.getcwd() + os.pathsep + os.environ["PATH"])
-        with meta._Ollama("x") as o:
+        with rnpix.ollama.Server() as o:
             o._start()
             p = o._process
         pkunit.pkok(p.returncode is not None, "ollama not stopped")
@@ -183,11 +206,36 @@ def test_start_ollama(monkeypatch):
 def test_real_ollama():
     from pykern import pkunit
     from rnpix.pkcli import meta
+    import rnpix.ollama
 
-    with meta._Ollama("qwen3:8b") as o:
+    with rnpix.ollama.Server() as o:
         c = "A brown pelican flying past a motorboat"
-        k = o.keywords([c])[c]
+        k = meta._Ollama(o, "qwen3:8b").keywords([c])[c]
     pkunit.pkok("bird" in k, "bird not in keywords={}", k)
+
+
+@pytest.mark.skipif(
+    shutil.which("ollama") is None
+    or not os.path.exists(
+        os.path.expanduser(
+            "~/.ollama/models/manifests/registry.ollama.ai/library/nomic-embed-text",
+        ),
+    ),
+    reason="ollama nomic-embed-text not available",
+)
+def test_real_embedding():
+    from pykern import pkunit
+    import rnpix.ollama
+
+    with rnpix.ollama.Server() as o:
+        q, p, t = o.embed(["bird"], "query") + o.embed(
+            ["A brown pelican flying past a motorboat", "Kids eating tacos"],
+            "document",
+        )
+    pkunit.pkok(
+        sum(x * y for x, y in zip(q, p)) > sum(x * y for x, y in zip(q, t)),
+        "pelican is not closer to bird than tacos",
+    )
 
 
 @pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool not available")
@@ -242,6 +290,5 @@ def test_claude_error(monkeypatch):
         (2, b"not json", "exit=2 message=not json"),
     ):
         _reply(c, o)
-        with meta._keyworder("haiku") as k:
-            with pkunit.pkexcept(x):
-                k.keywords(["A pelican"])
+        with pkunit.pkexcept(x):
+            meta._Claude("haiku").keywords(["A pelican"])

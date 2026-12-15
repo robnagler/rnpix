@@ -53,7 +53,7 @@ def test_build_and_query():
         for x in ("PhotoCD/017", "other/2008/01-01"):
             _day(x, "z.jpg A bird\n")
         _build()
-        pkunit.pkeq(["2007-01-05 c.jpg", "2006-11-02 a.jpg"], _query("bird"))
+        pkunit.pkeq(["2006-11-02 a.jpg"], _query("bird"))
         pkunit.pkeq(["2007-01-05 c.jpg"], _query("birds"))
         pkunit.pkeq(["2006-11-02 a.jpg"], _query("pelican", "beach"))
         for x in ("2006", "200611", "20061102"):
@@ -108,10 +108,9 @@ def test_contractions_and_stop_words():
             pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
         database.build(["a"], "x.sqlite")
         pkunit.pkeq(["2006-11-03"], _days("haven"))
-        # "have" is a prefix of "haven" now that 3 letters are enough
-        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("have"))
-        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("haven't"))
-        pkunit.pkeq(["2006-11-03", "2006-11-02"], _days("haven’t"))
+        pkunit.pkeq(["2006-11-02"], _days("have"))
+        pkunit.pkeq(["2006-11-02"], _days("haven't"))
+        pkunit.pkeq(["2006-11-02"], _days("haven’t"))
         pkunit.pkeq(["2006-11-02"], _days("have", "pelican"))
         pkunit.pkeq(["2006-11-02"], _days("a", "the", "pelican"))
         pkunit.pkeq(["2006-11-04"], _days("will", "wait"))
@@ -132,12 +131,85 @@ def test_word_forms():
         ):
             pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
         database.build(["a"], "x.sqlite")
-        # words of 3 letters or more match the start of a word
-        pkunit.pkeq(["2006-11-02"], _days("pelican"))
-        pkunit.pkeq(["2006-11-04", "2006-11-03"], _days("flower"))
-        # shorter words match whole words only
-        pkunit.pkeq(["2006-11-03"], _days("car"))
-        pkunit.pkeq(["2006-11-02"], _days("peli"))
-        pkunit.pkeq([], _days("ca"))
+        # a word is a whole word, with no stemming
+        pkunit.pkeq([], _days("pelican"))
+        pkunit.pkeq(["2006-11-02"], _days("pelicans"))
+        pkunit.pkeq([], _days("flow"))
+        pkunit.pkeq(["2006-11-04"], _days("flower"))
+        pkunit.pkeq([], _days("car"))
         pkunit.pkeq([], _days("geese", "goose"))
         pkunit.pkeq(["2006-11-03"], _days("geese"))
+
+
+def test_complete():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        for d, c in (
+            ("2006/11-02", "A bench and a bend"),
+            ("2006/11-03", "Bench near the bay"),
+            ("2006/11-04", "Benjamin at the bench"),
+        ):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg " + c + "\n")
+        database.build(["a"], "x.sqlite")
+        # most used first, then alphabetical, and not the word itself
+        pkunit.pkeq(["bench", "bend", "benjamin"], database.complete("ben", "x.sqlite"))
+        pkunit.pkeq(["bench"], database.complete("Ben", "x.sqlite", limit=1))
+        pkunit.pkeq([], database.complete("bench", "x.sqlite"))
+        pkunit.pkeq([], database.complete("", "x.sqlite"))
+        pkunit.pkeq([], database.complete("zz", "x.sqlite"))
+        pkunit.pkeq([], database.complete("a b", "x.sqlite"))
+
+
+def test_similar():
+    from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common, database
+
+    def _day(date, **embeddings):
+        d = pkio.mkdir_parent("a/" + date)
+        d.join("index.txt").write("".join(f"{n} {n}\n" for n in embeddings))
+        pkjson.dump_pretty(
+            PKDict(
+                images={
+                    n: PKDict(embedding=common.embedding_pack(v))
+                    for n, v in embeddings.items()
+                },
+                version=common.META_VERSION,
+            ),
+            filename=d.join(common.META_FILE),
+        )
+
+    def _similar(vector, **kwargs):
+        return [
+            (v.date, v.name) for v in database.similar(vector, "x.sqlite", **kwargs)
+        ]
+
+    with pkunit.save_chdir_work():
+        _day("2006/11-02", a=[1.0, 0.0], b=[0.0, 1.0])
+        _day("2006/11-03", c=[0.6, 0.8], d=[0.8, 0.6])
+        _day("2006/11-04", e=[0.0, 1.0])
+        pkio.mkdir_parent("a/2006/11-05").join("index.txt").write("f F\n")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkok(database.has_embeddings("x.sqlite"), "no embeddings")
+        # newest first, with the closest image of each day
+        pkunit.pkeq(
+            [("2006-11-03", "d"), ("2006-11-02", "a")],
+            _similar([1.0, 0.0]),
+        )
+        pkunit.pkeq([("2006-11-03", "d")], _similar([1.0, 0.0], limit=1))
+        pkunit.pkeq([("2006-11-02", "a")], _similar([1.0, 0.0], min_score=0.9))
+        pkunit.pkeq([("2006-11-02", "a")], _similar([1.0, 0.0], exclude=["2006-11-03"]))
+        pkunit.pkeq([], _similar([0.0, -1.0]))
+
+
+def test_no_embeddings():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        pkio.mkdir_parent("a/2006/11-02").join("index.txt").write("a.jpg A\n")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkok(not database.has_embeddings("x.sqlite"), "has embeddings")
+        pkunit.pkeq([], database.similar([1.0, 0.0], "x.sqlite"))

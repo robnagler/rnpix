@@ -7,6 +7,7 @@
 <style>
 body { font-family: Arial, Helvetica, sans-serif; }
 input { font-size: 20px; width: 20em; max-width: 100%; }
+#words span { cursor: pointer; display: inline-block; margin: 6px 12px 0 0; color: #036; }
 #results a { color: black; display: block; margin-top: 20px; text-decoration: none; }
 /* one line which scrolls, so a day does not wrap */
 .row { overflow-x: auto; white-space: nowrap; }
@@ -18,6 +19,7 @@ figure img, video { max-width: 100%; }
 </head>
 <body>
 <input id="q" type="text" placeholder="Search..." autofocus>
+<div id="words"></div>
 <div id="results"></div>
 <div id="day"><!--day--></div>
 <script>
@@ -41,6 +43,37 @@ function show(days) {
         a.append(t, r);
         return a;
     }));
+}
+
+var typing = 0;
+
+// completions of the word being typed; they are only offered, never searched
+function suggest() {
+    var n = ++typing;
+    var m = /(^|\s)(\S+)$/.exec(q.value);
+    var w = document.getElementById("words");
+    if (!m) {
+        w.replaceChildren();
+        return;
+    }
+    fetch("/suggest?q=" + encodeURIComponent(m[2]))
+        .then(function (r) { return r.json(); })
+        .then(function (words) {
+            if (n !== typing) {
+                return;
+            }
+            w.replaceChildren(...words.map(function (x) {
+                var s = document.createElement("span");
+                s.textContent = x;
+                s.onclick = function () {
+                    q.value = q.value.slice(0, m.index + m[1].length) + x + " ";
+                    q.focus();
+                    w.replaceChildren();
+                    search();
+                };
+                return s;
+            }));
+        });
 }
 
 function search() {
@@ -80,12 +113,14 @@ document.querySelectorAll("img[data-view]").forEach(function (i) {
 q.value = new URLSearchParams(location.search).get("q") || "";
 // a word is finished at a space or return; clearing the box also shows the day
 q.oninput = function () {
+    suggest();
     if (!q.value.trim() || /\s$/.test(q.value)) {
         search();
     }
 };
 q.onkeydown = function (e) {
     if (e.key === "Enter") {
+        document.getElementById("words").replaceChildren();
         search();
     }
 };

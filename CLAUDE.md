@@ -58,8 +58,9 @@ One PR per step, in this order.
      of #16 which removes them.
 
 4. Search matching (issue #25)
-   - Contractions are expanded and small words ignored. Words of 3 letters or
-     more match the start of longer words, and there is no stemming.
+   - Contractions are expanded and small words ignored. Words match whole
+     words only, with no stemming. A partly typed word is not searched; the
+     search box suggests words which complete it.
    - `meta.json` also gets an embedding of each caption from a local Ollama
      model (`nomic-embed-text`), so that search can match by meaning. It keeps
      `keywords`, because the static `index.html` search needs them until it is

@@ -1,4 +1,4 @@
-"""create meta.json with exif data and keywords in each day directory
+"""create meta.json with exif data, keywords, and embeddings in each day directory
 
 :copyright: Copyright (c) 2026 Robert Nagler.  All Rights Reserved.
 :license: http://www.apache.org/licenses/LICENSE-2.0.html
@@ -11,10 +11,9 @@ import pykern.pkio
 import pykern.pkjson
 import re
 import rnpix.common
+import rnpix.ollama
 import subprocess
 import time
-import urllib.error
-import urllib.request
 
 _CLAUDE_MODELS = ("fable", "haiku", "opus", "sonnet")
 
@@ -40,8 +39,6 @@ _EXIF_TAGS = PKDict(
     subjects=("Subject",),
 )
 
-_OLLAMA_URL = "http://localhost:11434/api/"
-
 _PROMPT = """For every noun in the caption below, list the broader categories it
 belongs to, as a dictionary or thesaurus would. For example: a robin is a bird
 and an animal; a sedan is a car and a vehicle.
@@ -57,10 +54,11 @@ def default_command(model="haiku", *dirs):
         dirs (str): roots to search [.]
         model (str): Claude model, or an Ollama model such as qwen3:8b [haiku]
     """
-    with _keyworder(model) as k:
+    with rnpix.ollama.Server() as o:
+        k = _keyworder(model, o)
         for d in dirs or ["."]:
             for x in rnpix.common.day_dirs(pykern.pkio.py_path(d)):
-                _one_day(x, k)
+                _one_day(x, k, o)
 
 
 class _Claude:
@@ -68,12 +66,6 @@ class _Claude:
 
     def __init__(self, model):
         self.model = model
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
 
     def keywords(self, captions):
         def _message(output):
@@ -146,97 +138,54 @@ class _Claude:
 
 
 class _Ollama:
-    """Ollama server, which is started on first use if none is running"""
+    """Keywords for captions, one call for each, from a model of an Ollama server"""
 
-    def __init__(self, model):
+    def __init__(self, server, model):
         self.model = model
-        self._process = None
-        self._count = 0
-        self._secs = 0.0
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        if self._count:
-            pkdlog("ollama captions={} secs={:.1f}", self._count, self._secs)
-        if self._process:
-            self._process.terminate()
-            self._process.wait()
+        self.server = server
 
     def keywords(self, captions):
-        return PKDict({c: self._one(c) for c in captions})
-
-    def _is_up(self):
-        try:
-            with urllib.request.urlopen(_OLLAMA_URL + "version"):
-                return True
-        except urllib.error.URLError:
-            return False
+        t = time.time()
+        rv = PKDict({c: self._one(c) for c in captions})
+        pkdlog("ollama captions={} secs={:.1f}", len(captions), time.time() - t)
+        return rv
 
     def _one(self, caption):
-        t = time.time()
-        self._start()
-        with urllib.request.urlopen(
-            urllib.request.Request(
-                _OLLAMA_URL + "generate",
-                data=pykern.pkjson.dump_bytes(
-                    PKDict(
-                        format=PKDict(
-                            properties=PKDict(
-                                nouns=PKDict(
-                                    items=PKDict(
-                                        properties=PKDict(
-                                            categories=PKDict(
-                                                items=PKDict(type="string"),
-                                                maxItems=3,
-                                                minItems=1,
-                                                type="array",
-                                            ),
-                                            noun=PKDict(type="string"),
+        v = pykern.pkjson.load_any(
+            self.server.post(
+                "generate",
+                PKDict(
+                    format=PKDict(
+                        properties=PKDict(
+                            nouns=PKDict(
+                                items=PKDict(
+                                    properties=PKDict(
+                                        categories=PKDict(
+                                            items=PKDict(type="string"),
+                                            maxItems=3,
+                                            minItems=1,
+                                            type="array",
                                         ),
-                                        required=["noun", "categories"],
-                                        type="object",
+                                        noun=PKDict(type="string"),
                                     ),
-                                    type="array",
+                                    required=["noun", "categories"],
+                                    type="object",
                                 ),
+                                type="array",
                             ),
-                            required=["nouns"],
-                            type="object",
                         ),
-                        model=self.model,
-                        options=PKDict(temperature=0),
-                        prompt=_PROMPT + caption,
-                        stream=False,
-                        think=False,
+                        required=["nouns"],
+                        type="object",
                     ),
+                    model=self.model,
+                    options=PKDict(temperature=0),
+                    prompt=_PROMPT + caption,
+                    stream=False,
+                    think=False,
                 ),
-                headers={"Content-Type": "application/json"},
-            ),
-        ) as r:
-            v = pykern.pkjson.load_any(pykern.pkjson.load_any(r.read()).response)
-        self._count += 1
-        self._secs += time.time() - t
+            ).response
+        )
         return _words(c for n in v.nouns for c in n.categories)
-
-    def _start(self):
-        if self._process or self._is_up():
-            return
-        pkdlog("starting ollama serve")
-        self._process = subprocess.Popen(
-            ["ollama", "serve"],
-            stderr=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-        )
-        for _ in range(100):
-            if self._is_up():
-                return
-            if self._process.poll() is not None:
-                break
-            time.sleep(0.1)
-        raise AssertionError(
-            f"ollama serve did not start exit={self._process.poll()}; run it to see why"
-        )
 
 
 def _exif(paths):
@@ -273,13 +222,13 @@ def _exif(paths):
     return rv
 
 
-def _keyworder(model):
+def _keyworder(model, ollama):
     if model in _CLAUDE_MODELS or model.startswith("claude-"):
         return _Claude(model)
-    return _Ollama(model)
+    return _Ollama(ollama, model)
 
 
-def _one_day(day_dir, keyworder):
+def _one_day(day_dir, keyworder, ollama):
     def _entry(name, caption, old):
         rv = PKDict()
         if name in files:
@@ -291,6 +240,11 @@ def _one_day(day_dir, keyworder):
             rv.caption = caption
             rv.keywords = (
                 old.keywords if old.get("caption") == caption else keywords[caption]
+            )
+            rv.embedding = (
+                old.embedding
+                if old.get("caption") == caption and "embedding" in old
+                else rnpix.common.embedding_pack(embeddings[caption])
             )
         return rv
 
@@ -360,6 +314,18 @@ def _one_day(day_dir, keyworder):
         )
     )
     keywords = keyworder.keywords(x) if x else PKDict()
+    e = list(
+        dict.fromkeys(
+            v
+            for n, v in c.items()
+            if v
+            and (
+                old.get(n, PKDict()).get("caption") != v
+                or "embedding" not in old.get(n, PKDict())
+            )
+        )
+    )
+    embeddings = PKDict(zip(e, ollama.embed(e, "document"))) if e else PKDict()
     rv = PKDict({n: _entry(n, v, old.get(n, PKDict())) for n, v in c.items()})
     if rv != old:
         pkdlog("writing dir={}", day_dir)

@@ -7,6 +7,7 @@
 from pykern.pkcollections import PKDict
 from pykern.pkdebug import pkdc, pkdlog, pkdp
 import contextlib
+import numpy
 import math
 import os.path
 import pykern.pkio
@@ -35,19 +36,20 @@ _CONTRACTIONS = tuple(
     )
 )
 
-_PREFIX_MIN = 3
+_VECTORS = PKDict()
 
 _SCHEMA = """
 create table image(
     id integer primary key, day text, date text, name text, ext text,
     caption text, keywords text, rating integer, label text, latitude real,
-    longitude real, camera text
+    longitude real, camera text, embedding blob
 );
 create index image_day on image(day);
 create index image_date on image(date);
 create virtual table image_fts using fts5(
     caption, keywords, tokenize="unicode61"
 );
+create virtual table image_vocab using fts5vocab(image_fts, "row");
 """
 
 
@@ -97,6 +99,60 @@ def day(date, db_path):
         ]
 
 
+def similar(vector, db_path, limit=10, min_score=0.6, exclude=()):
+    """Day folders with a caption close in meaning, most recent first
+
+    Args:
+        vector (list): of floats of length 1, from `rnpix.ollama.Server.embed`
+        db_path (str): database
+        limit (int): folders [10]
+        min_score (float): cosine of the closest caption of a folder [0.6]
+        exclude (iterable): dates to leave out
+
+    Returns:
+        list: PKDict(caption, date, day, name) of the closest image of each folder
+    """
+    m = _vectors(db_path)
+    if not len(m.rows):
+        return []
+    s = m.matrix @ numpy.array(vector, dtype="float32")
+    rv = PKDict()
+    for i in numpy.nonzero(s >= min_score)[0]:
+        r = m.rows[i]
+        if r.date not in exclude and (r.date not in rv or s[i] > rv[r.date].score):
+            rv[r.date] = PKDict(r, score=float(s[i]))
+    return [rv[d] for d in sorted(rv, reverse=True)[:limit]]
+
+
+def complete(prefix, db_path, limit=10):
+    """Words which start a partly typed word, the most used first
+
+    Args:
+        prefix (str): start of a word
+        db_path (str): database
+        limit (int): words [10]
+
+    Returns:
+        list: words
+    """
+    p = _expand(prefix).strip()
+    if not p or re.search(r"\W", p):
+        return []
+    with _open(db_path) as c:
+        return [
+            r[0]
+            for r in c.execute(
+                """select term from image_vocab where term > ? and term < ?
+                and term != ? order by doc desc, term limit ?""",
+                (p, p + "\U0010ffff", p, limit),
+            )
+        ]
+
+
+def has_embeddings(db_path):
+    return bool(_vectors(db_path).rows)
+
+
 def search(
     words,
     db_path,
@@ -109,8 +165,7 @@ def search(
     """Day folders matching all words, most recent first
 
     Args:
-        words (list): strings of words or dates; words of 3 letters or more
-            also match the start of longer words
+        words (list): strings of whole words or dates
         db_path (str): database
         camera (str): only images whose camera contains this
         km (float): distance for near [10]
@@ -148,6 +203,11 @@ def _build_day(cursor, day_dir):
                 caption=v or "",
                 date=f"{day_dir.dirpath().basename}-{day_dir.basename}",
                 day=str(day_dir),
+                embedding=(
+                    rnpix.common.embedding_blob(x.embedding)
+                    if "embedding" in x
+                    else None
+                ),
                 ext=os.path.splitext(n)[1][1:].lower(),
                 keywords=" ".join(x.get("keywords", []) + x.get("subjects", [])),
                 label=x.get("label"),
@@ -177,8 +237,7 @@ def _expand(text):
 
 
 def _fts(word):
-    """Word as the start of longer words only if long enough to be specific"""
-    return f'"{word}"*' if len(word) >= _PREFIX_MIN else f'"{word}"'
+    return f'"{word}"'
 
 
 def _facets(cursor, camera, km, min_rating, near):
@@ -230,6 +289,32 @@ def _path(db_path):
     if db_path:
         return pykern.pkio.py_path(db_path)
     return rnpix.common.root().join("rnpix.sqlite")
+
+
+def _vectors(db_path):
+    """Embeddings of the database, read again only when the database changes"""
+    p = _path(db_path)
+    k = (str(p), p.mtime())
+    if (rv := _VECTORS.get(k)) is None:
+        with _open(db_path) as c:
+            r = c.execute(
+                """select date, day, name, caption, embedding from image
+                where embedding is not null"""
+            ).fetchall()
+        rv = _VECTORS[k] = PKDict(
+            matrix=(
+                numpy.vstack([numpy.frombuffer(v[4], dtype="<f2") for v in r]).astype(
+                    "float32"
+                )
+                if r
+                else None
+            ),
+            rows=[PKDict(zip(("date", "day", "name", "caption"), v)) for v in r],
+        )
+        # only the latest database is of use
+        for x in [x for x in _VECTORS if x != k]:
+            del _VECTORS[x]
+    return rv
 
 
 def _search(cursor, terms, facets, limit):

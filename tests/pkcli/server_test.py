@@ -9,6 +9,8 @@ import contextlib
 
 def test_server(monkeypatch):
     from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common
     import subprocess
     import urllib.error
     import urllib.request
@@ -38,6 +40,16 @@ def test_server(monkeypatch):
         d.join("index.txt").write(
             "a.jpg A pelican\nb.heic A beach\nc.mov Waves\ngone.jpg Nothing\n",
         )
+        e = pkio.mkdir_parent("a/2006/11-03")
+        e.join("d.jpg").write("seagull")
+        e.join("index.txt").write("d.jpg Seagull\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={"d.jpg": PKDict(embedding=common.embedding_pack([1.0, 0.0]))},
+                version=common.META_VERSION,
+            ),
+            filename=e.join(common.META_FILE),
+        )
         with _server() as url:
             pkunit.pkok(b"Search..." in _get("/"), "missing search box")
             r = pkjson.load_any(_get("/search?q=beach"))
@@ -46,6 +58,11 @@ def test_server(monkeypatch):
             pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
             pkunit.pkeq(3, len(r[0].thumbs))
             pkunit.pkeq([], pkjson.load_any(_get("/search?q=beach+zebra")))
+            pkunit.pkeq(["beach"], pkjson.load_any(_get("/suggest?q=bea")))
+            # days found by words come first, then those close in meaning
+            r = pkjson.load_any(_get("/search?q=bird"))
+            pkunit.pkeq(["2006-11-03"], [v.date for v in r])
+            pkunit.pkeq("Seagull", r[0].caption)
             r = _get("/day/2006-11-02").decode()
             for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
@@ -78,7 +95,7 @@ def _server():
     if not (p := os.fork()):
         try:
             database.build(["a"], "x.sqlite")
-            s = server._server("cache", "x.sqlite", 0)
+            s = server._server("cache", "x.sqlite", 0.6, _Ollama(), 0)
             os.write(w, str(s.server_port).encode())
             s.serve_forever()
         finally:
@@ -90,3 +107,10 @@ def _server():
         os.close(r)
         os.kill(p, signal.SIGKILL)
         os.waitpid(p, 0)
+
+
+class _Ollama:
+    """Vectors which make "bird" close to the seagull and nothing else close to it"""
+
+    def embed(self, texts, kind):
+        return [[1.0, 0.0] if "bird" in t else [0.0, 1.0] for t in texts]

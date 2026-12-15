@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "exif",
+    "numpy",
     "pillow",
     "pykern",
 ]
