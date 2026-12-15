@@ -10,6 +10,7 @@ import json
 import os.path
 import py.path
 import re
+import rnpix.common
 import string
 
 _DIR_RE = re.compile(r"(.+)/(\d{4})/(\d\d)-(\d\d)$")
@@ -124,6 +125,12 @@ def _json(res):
     )
 
 
+def _meta_words(day_dir):
+    for v in rnpix.common.meta_read(day_dir).values():
+        for k in v.get("keywords", []) + v.get("subjects", []):
+            yield from _index_parse_line(k)
+
+
 def _search_and_parse(dirs):
     files = []
     for d in dirs:
@@ -146,6 +153,7 @@ def _search_and_parse(dirs):
         res["images"].append(_thumb(i))
         res["titles"].append("{}/{}/{}{}".format(m, d, y, t))
         _add_words(res["words"], fi, w)
+        _add_words(res["words"], fi, _meta_words(py.path.local(f.dirname)))
     return res
 
 
