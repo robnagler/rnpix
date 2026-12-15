@@ -39,7 +39,7 @@ figure {
   border-radius: 5px;
 }
 
-.rnpix_day img {
+.rnpix_day img, .rnpix_day video {
   max-width: 100%;
 }
 
