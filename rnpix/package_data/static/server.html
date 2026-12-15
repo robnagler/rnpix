@@ -124,7 +124,10 @@ q.onkeydown = function (e) {
         search();
     }
 };
-search();
+// a day opened from a result keeps the query in the box, and stays shown
+if (!document.getElementById("day").textContent.trim()) {
+    search();
+}
 </script>
 </body>
 </html>

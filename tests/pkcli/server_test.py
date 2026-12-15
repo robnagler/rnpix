@@ -55,6 +55,7 @@ def test_server(monkeypatch):
             r = pkjson.load_any(_get("/search?q=beach"))
             pkunit.pkeq("2006-11-02", r[0].date)
             pkunit.pkeq("A beach", r[0].caption)
+            pkunit.pkeq("/day/2006-11-02?q=beach", r[0].link)
             pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
             pkunit.pkeq(3, len(r[0].thumbs))
             pkunit.pkeq([], pkjson.load_any(_get("/search?q=beach+zebra")))

@@ -192,7 +192,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return PKDict(
                 caption=result.caption,
                 date=result.date,
-                link="/day/" + result.date,
+                link="/day/" + result.date + "?q=" + urllib.parse.quote(query),
                 thumbs=[_url("thumb", result.date, n) for n in r[:_ROW]],
             )
 
