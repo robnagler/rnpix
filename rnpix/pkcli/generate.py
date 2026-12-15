@@ -175,11 +175,16 @@ def _thumb(image, force):
 def _view(image, force):
     """File shown on click, converted if browsers cannot show image"""
 
-    def _convert(ext, args):
-        t = os.path.join("web-cache", re.sub(r"\w+$", ext, image))
+    def _convert(ext, args, prefix):
+        # full name of image, so that x.avi and x.mts do not collide
+        t = os.path.join("web-cache", f"{image}.{ext}")
         if force or not os.path.exists(t):
             pkio.mkdir_parent("web-cache")
-            subprocess.check_call(args + [t])
+            # prefix or args give the format, because the temporary name does not
+            pkio.atomic_write(
+                t,
+                writer=lambda p: subprocess.check_call(args + [prefix + str(p)]),
+            )
         return t
 
     if rnpix.common.MOVIE.search(image):
@@ -188,10 +193,11 @@ def _view(image, force):
         return _convert(
             "mp4",
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", image]
-            + ["-pix_fmt", "yuv420p"],
+            + ["-pix_fmt", "yuv420p", "-f", "mp4"],
+            "",
         )
     if _BROWSER_STILL.search(image):
         return image
     if os.path.exists(j := re.sub(r"\w+$", "jpg", image)):
         return j
-    return _convert("jpg", ["magick", image + "[0]", "-resize", "2000x2000>"])
+    return _convert("jpg", ["magick", image + "[0]", "-resize", "2000x2000>"], "jpg:")
