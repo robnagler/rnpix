@@ -219,3 +219,29 @@ def test_exif_fallbacks():
         _image("late.dng", "-Model=late")
         meta.default_command()
         pkunit.pkeq("late", common.meta_read(d)["late.jpg"].get("camera"))
+
+
+def test_claude_error(monkeypatch):
+    from pykern import pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix.pkcli import meta
+    import subprocess
+
+    def _reply(code, stdout):
+        def _run(args, **kwargs):
+            if kwargs.get("check") and code:
+                raise subprocess.CalledProcessError(code, args)
+            return subprocess.CompletedProcess(args, code, stdout=stdout)
+
+        monkeypatch.setattr(subprocess, "run", _run)
+
+    e = pkjson.dump_bytes(PKDict(is_error=True, result="usage limit reached"))
+    for c, o, x in (
+        (1, e, "exit=1 message=usage limit reached"),
+        (0, e, "exit=0 message=usage limit reached"),
+        (2, b"not json", "exit=2 message=not json"),
+    ):
+        _reply(c, o)
+        with meta._keyworder("haiku") as k:
+            with pkunit.pkexcept(x):
+                k.keywords(["A pelican"])
