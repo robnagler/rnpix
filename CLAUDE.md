@@ -15,7 +15,8 @@ the JavaScript search. All new work is additive.
   may come later.
 - Results update as you type.
 - Each result is a day folder, showing the caption which best matches the
-  query and its image. The first 10 matches are shown, most recent first.
+  query and a row of thumbnails of up to 10 of its images, best match first.
+  The first 10 matches are shown, most recent first.
 - Clicking a result goes to the folder, not the image, because `index.txt` is
   not always exact about which image a caption describes. Do not require
   existing `index.txt` files to be edited to make them exact.

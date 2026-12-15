@@ -11,18 +11,13 @@ import glob
 import html
 import os
 import os.path
-import py.path
 import re
-import subprocess
 import rnpix.common
+import rnpix.render
 
 # for f in *.jpg; do magick -resize x200 -quality 50% $f t\
 #    /$f; done
 # https://github.com/cebe/js-search
-
-# What browsers can show without conversion
-_BROWSER_MOVIE = re.compile(r"\.(m4v|mov|mp4)$", flags=re.IGNORECASE)
-_BROWSER_STILL = re.compile(r"\.(gif|jpeg|jpg|png)$", flags=re.IGNORECASE)
 
 _DIR_RE = re.compile(r"/(\d{4})/(\d\d)-(\d\d)$")
 
@@ -121,53 +116,15 @@ def _one_dir(force):
 
 def _thumb(image, force):
     """Returns larger size"""
-    width = "200"
-    quality = "50"
     t = re.sub(r"\w+$", "jpg", image)
     if os.path.exists(t):
         image = t
-    t = os.path.join(width, t)
+    t = os.path.join("200", t)
     if force or not os.path.exists(t):
-        d = pkio.mkdir_parent(py.path.local(t).dirname)
         try:
-            if rnpix.common.MOVIE.search(image):
-                subprocess.check_call(
-                    [
-                        "ffmpeg",
-                        "-y",
-                        "-i",
-                        image,
-                        "-frames:v",
-                        "1",
-                        "-qscale:v",
-                        # qscale is 1-31 with 1 best
-                        "4",
-                        "-vf",
-                        f"scale=-1:{width}",
-                        "-hide_banner",
-                        "-loglevel",
-                        "error",
-                        t,
-                    ]
-                )
-            else:
-                subprocess.check_call(
-                    [
-                        "magick",
-                        image + "[0]",
-                        "-thumbnail",
-                        "x" + width,
-                        "-quality",
-                        quality + "%",
-                        "-background",
-                        "white",
-                        "-alpha",
-                        "remove",
-                        t,
-                    ]
-                )
+            rnpix.render.thumb(image, t)
         except Exception:
-            pkdlog("file={} thumb={} dir={}", image, t, d)
+            pkdlog("file={} thumb={} dir={}", image, t, os.getcwd())
             raise
     return t
 
@@ -175,29 +132,19 @@ def _thumb(image, force):
 def _view(image, force):
     """File shown on click, converted if browsers cannot show image"""
 
-    def _convert(ext, args, prefix):
+    def _convert(ext, convert):
         # full name of image, so that x.avi and x.mts do not collide
         t = os.path.join("web-cache", f"{image}.{ext}")
         if force or not os.path.exists(t):
-            pkio.mkdir_parent("web-cache")
-            # prefix or args give the format, because the temporary name does not
-            pkio.atomic_write(
-                t,
-                writer=lambda p: subprocess.check_call(args + [prefix + str(p)]),
-            )
+            convert(image, t)
         return t
 
     if rnpix.common.MOVIE.search(image):
-        if _BROWSER_MOVIE.search(image):
+        if rnpix.render.BROWSER_MOVIE.search(image):
             return image
-        return _convert(
-            "mp4",
-            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", image]
-            + ["-pix_fmt", "yuv420p", "-f", "mp4"],
-            "",
-        )
-    if _BROWSER_STILL.search(image):
+        return _convert("mp4", rnpix.render.movie)
+    if rnpix.render.BROWSER_STILL.search(image):
         return image
     if os.path.exists(j := re.sub(r"\w+$", "jpg", image)):
         return j
-    return _convert("jpg", ["magick", image + "[0]", "-resize", "2000x2000>"], "jpg:")
+    return _convert("jpg", rnpix.render.still)
