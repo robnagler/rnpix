@@ -76,9 +76,25 @@ class _Claude:
         pass
 
     def keywords(self, captions):
+        def _message(output):
+            try:
+                return pykern.pkjson.load_any(output).result
+            except Exception:
+                return output.decode(errors="replace")
+
+        def _reply(result):
+            if result.returncode == 0:
+                rv = pykern.pkjson.load_any(result.stdout)
+                if not rv.get("is_error"):
+                    return rv
+            # claude reports errors such as usage limits on stdout
+            raise RuntimeError(
+                f"claude exit={result.returncode} message={_message(result.stdout)}"
+            )
+
         t = time.time()
-        r = pykern.pkjson.load_any(
-            subprocess.check_output(
+        r = _reply(
+            subprocess.run(
                 [
                     "claude",
                     "--json-schema",
@@ -121,6 +137,7 @@ class _Claude:
                 input=pykern.pkjson.dump_bytes(
                     PKDict({str(i): c for i, c in enumerate(captions)}),
                 ),
+                stdout=subprocess.PIPE,
             ),
         )
         v = PKDict({i.id: i.keywords for i in r.structured_output.images})
