@@ -24,13 +24,15 @@ input {
     padding: 4px 8px;
     width: 20em;
 }
-#words { background: #171717; border: 1px solid #606060; display: table; min-width: 20em; }
+#box { display: inline-block; max-width: 100%; position: relative; }
+#words { background: #171717; border: 1px solid #606060; box-sizing: border-box; left: 0; min-width: 100%; position: absolute; top: 100%; z-index: 5; }
 #words:empty { display: none; }
+#words.stale { opacity: 0.5; pointer-events: none; }
 #words div { color: #fafafa; cursor: pointer; padding: 3px 8px; }
 #words div.sel { background: #404040; }
 #results a { color: #fafafa; display: block; margin-top: 20px; text-decoration: none; }
 /* one line which scrolls, so a day does not wrap */
-.row { overflow-x: auto; white-space: nowrap; }
+.row { height: 112px; overflow-x: auto; white-space: nowrap; }
 .row img { height: 100px; margin-right: 4px; }
 h1.date { font-size: 2.5rem; margin: 2rem 0 1rem; text-align: center; }
 nav.days { display: flex; justify-content: space-between; margin-bottom: 1.5rem; }
@@ -57,10 +59,12 @@ figcaption { color: #a3a3a3; font-size: 0.875rem; overflow-wrap: anywhere; paddi
 </style>
 </head>
 <body>
+<div id="box">
 <input id="q" type="text" placeholder="Search..." role="combobox"
     aria-label="Search" aria-autocomplete="list" aria-controls="words"
     aria-expanded="false">
 <div id="words" role="listbox" aria-label="Words"></div>
+</div>
 <div id="results"></div>
 <div id="day"><!--day--></div>
 <dialog id="lightbox" aria-label="Photo">
@@ -121,6 +125,7 @@ function move(by) {
 }
 
 function show_choices() {
+    wordsBox.classList.remove("stale");
     q.setAttribute("aria-expanded", choices.length ? "true" : "false");
     if (sel >= 0) {
         q.setAttribute("aria-activedescendant", "word" + sel);
@@ -145,13 +150,19 @@ function show_choices() {
 
 // completions of the word being typed; they are only offered, never searched
 function suggest() {
-    // choices for the old text must not be selectable while new ones load
-    clear();
-    var n = typing;
     var m = /(^|\s)(\S+)$/.exec(q.value);
     if (!m) {
+        clear();
         return;
     }
+    // choices for the old text must not be selectable while new ones load,
+    // but they stay shown so that the page does not change on every key
+    var n = ++typing;
+    choices = [];
+    sel = -1;
+    wordsBox.classList.add("stale");
+    q.setAttribute("aria-expanded", "false");
+    q.removeAttribute("aria-activedescendant");
     fetch("/suggest?q=" + encodeURIComponent(q.value))
         .then(function (r) { return r.json(); })
         .then(function (words) {
@@ -159,6 +170,11 @@ function suggest() {
                 choices = words;
                 sel = -1;
                 show_choices();
+            }
+        })
+        .catch(function () {
+            if (n === typing) {
+                clear();
             }
         });
 }
