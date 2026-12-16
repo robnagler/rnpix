@@ -13,6 +13,7 @@ import pykern.pkio
 import pykern.pkjson
 import pykern.pkresource
 import re
+import rnpix.cache
 import rnpix.common
 import rnpix.database
 import rnpix.ollama
@@ -23,7 +24,7 @@ import urllib.parse
 _CACHE_DIR = "~/.cache/rnpix/web"
 
 _FIGURE_HTML = (
-    '<figure><img src="{thumb}" data-view="{view}" data-movie="{movie}">'
+    '<figure><img src="{large}" data-view="{view}" data-movie="{movie}">'
     + "<figcaption>{caption}</figcaption></figure>\n"
 )
 
@@ -38,17 +39,37 @@ _LIMIT = 10
 _ROW = 10
 
 
-def default_command(cache_dir=None, db_path=None, min_score=0.6, port=1625):
+def default_command(
+    cache_dir=None,
+    db_path=None,
+    image_cache_mb=1024,
+    min_score=0.6,
+    movie_cache_mb=1024,
+    port=1625,
+):
     """Serve the archive indexed by `rnpix db build` on localhost
 
+    Files in the caches which have not been used for the longest time are
+    removed when a cache is over its limit.
+
     Args:
-        cache_dir (str): converted images [~/.cache/rnpix/web]
+        cache_dir (str): converted images and movies [~/.cache/rnpix/web]
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
+        image_cache_mb (int): limit for thumbnails and converted images [1024]
         min_score (float): how close in meaning a caption must be [0.6]
+        movie_cache_mb (int): limit for converted movies [1024]
         port (int): to listen on [1625]
     """
     with rnpix.ollama.Server() as o:
-        s = _server(cache_dir, db_path, float(min_score), o, int(port))
+        s = _server(
+            cache_dir,
+            db_path,
+            float(min_score),
+            o,
+            int(port),
+            int(image_cache_mb),
+            int(movie_cache_mb),
+        )
         pkdlog("http://localhost:{}", s.server_port)
         s.serve_forever()
 
@@ -74,7 +95,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._suggest(urllib.parse.parse_qs(u.query).get("q", [""])[0])
         if len(p) == 2 and p[0] == "day":
             return self._day(p[1])
-        if len(p) == 3 and p[0] in ("thumb", "view"):
+        if len(p) == 3 and p[0] in ("large", "thumb", "view"):
             return self._image(*p)
         self.send_error(404)
 
@@ -96,7 +117,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 _FIGURE_HTML.format(
                     caption=html.escape(v.caption),
                     movie="1" if rnpix.common.MOVIE.search(v.name) else "",
-                    thumb=_url("thumb", date, v.name),
+                    large=_url("large", date, v.name),
                     view=_url("view", date, v.name),
                 )
                 for v in r
@@ -126,10 +147,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _render(self, kind, date, image):
         """Path and type of the file to send, converting it if necessary"""
 
-        def _cache(src, ext, convert):
-            d = os.path.join(self.server.cache_dir, date, f"{image.name}.{kind}.{ext}")
+        def _cache(cache, src, ext, convert):
+            d = cache.path(date, f"{image.name}.{kind}.{ext}")
             if not os.path.exists(d) or os.path.getmtime(d) < os.path.getmtime(src):
                 convert(src, d)
+                cache.trim(keep=d)
+            cache.use(d)
             return d
 
         def _source():
@@ -139,18 +162,32 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return j
             return os.path.join(image.day, image.name)
 
-        if kind == "thumb":
-            return _cache(_source(), "jpg", rnpix.render.thumb), "image/jpeg"
+        if kind in ("large", "thumb"):
+            return (
+                _cache(
+                    self.server.image_cache,
+                    _source(),
+                    "jpg",
+                    rnpix.render.gallery if kind == "large" else rnpix.render.thumb,
+                ),
+                "image/jpeg",
+            )
         s = os.path.join(image.day, image.name)
         if rnpix.common.MOVIE.search(image.name):
             if rnpix.render.BROWSER_MOVIE.search(image.name):
                 return s, "video/mp4"
-            return _cache(s, "mp4", rnpix.render.movie), "video/mp4"
+            return (
+                _cache(self.server.movie_cache, s, "mp4", rnpix.render.movie),
+                "video/mp4",
+            )
         if not rnpix.render.BROWSER_STILL.search(image.name):
             s = _source()
         if rnpix.render.BROWSER_STILL.search(s):
             return s, _MIME[os.path.splitext(s)[1][1:].lower()]
-        return _cache(s, "jpg", rnpix.render.still), "image/jpeg"
+        return (
+            _cache(self.server.image_cache, s, "jpg", rnpix.render.still),
+            "image/jpeg",
+        )
 
     def _reply(self, content, mime):
         self.send_response(200)
@@ -264,11 +301,21 @@ def _nav_link(date, label, rel):
     return f'<a rel="{rel}" href="/day/{date}">' + label.format(date) + "</a>"
 
 
-def _server(cache_dir, db_path, min_score, ollama, port):
+def _server(
+    cache_dir,
+    db_path,
+    min_score,
+    ollama,
+    port,
+    image_cache_mb=1024,
+    movie_cache_mb=1024,
+):
     # fail now, not on the first request, if there is no usable database
     rnpix.database.check(db_path)
     rv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    rv.cache_dir = os.path.expanduser(cache_dir or _CACHE_DIR)
+    c = os.path.expanduser(cache_dir or _CACHE_DIR)
+    rv.image_cache = rnpix.cache.Cache(os.path.join(c, "image"), image_cache_mb << 20)
+    rv.movie_cache = rnpix.cache.Cache(os.path.join(c, "movie"), movie_cache_mb << 20)
     rv.db_path = db_path
     rv.min_score = min_score
     rv.ollama = ollama

@@ -34,11 +34,16 @@ def test_server(monkeypatch):
     monkeypatch.setattr(subprocess, "check_call", _convert)
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("a/2006/11-02")
-        for n, v in (("a.jpg", "0123456789"), ("b.heic", "heic"), ("c.mov", "mov")):
+        for n, v in (
+            ("a.jpg", "0123456789"),
+            ("b.heic", "heic"),
+            ("c.mov", "mov"),
+            ("e.avi", "avi"),
+        ):
             d.join(n).write(v)
         d.join("secret.jpg").write("secret")
         d.join("index.txt").write(
-            "a.jpg A pelican\nb.heic A beach\nc.mov Waves\ngone.jpg Nothing\n",
+            "a.jpg A pelican\nb.heic A beach\nc.mov Waves\ne.avi Boat\ngone.jpg Nothing\n",
         )
         e = pkio.mkdir_parent("a/2006/11-03")
         e.join("d.jpg").write("seagull")
@@ -75,7 +80,7 @@ def test_server(monkeypatch):
             pkunit.pkeq("A beach", r[0].caption)
             pkunit.pkeq("/day/2006-11-02?q=beach", r[0].link)
             pkunit.pkeq("/thumb/2006-11-02/b.heic", r[0].thumbs[0])
-            pkunit.pkeq(3, len(r[0].thumbs))
+            pkunit.pkeq(4, len(r[0].thumbs))
             pkunit.pkeq([], pkjson.load_any(_get("/search?q=beach+zebra")))
             pkunit.pkeq(["beach"], pkjson.load_any(_get("/suggest?q=bea")))
             r = pkjson.load_any(_get("/search?q=bird"))
@@ -109,6 +114,16 @@ def test_server(monkeypatch):
             pkunit.pkok('rel="next"' not in r, "unexpected next in html={}", r)
             pkunit.pkok("Search..." in r, "missing search box in html={}", r)
             pkunit.pkeq(b"converted", _get("/thumb/2006-11-02/a.jpg"))
+            pkunit.pkeq(b"converted", _get("/large/2006-11-02/a.jpg"))
+            pkunit.pkok(
+                pkio.py_path("cache/image/2006-11-02/a.jpg.large.jpg").check(),
+                "large thumbnail not cached with images",
+            )
+            pkunit.pkeq(b"converted", _get("/view/2006-11-02/e.avi"))
+            pkunit.pkok(
+                pkio.py_path("cache/movie/2006-11-02/e.avi.view.mp4").check(),
+                "converted movie not cached with movies",
+            )
             pkunit.pkeq(b"converted", _get("/view/2006-11-02/b.heic"))
             pkunit.pkeq(b"0123456789", _get("/view/2006-11-02/a.jpg"))
             pkunit.pkeq(b"234", _get("/view/2006-11-02/a.jpg", Range="bytes=2-4"))
