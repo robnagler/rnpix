@@ -83,6 +83,27 @@ def build(dirs, db_path):
     pykern.pkio.atomic_write(p, writer=_write)
 
 
+def dates(words, db_path):
+    """Dates of all the day folders matching all words
+
+    Args:
+        words (list): strings of whole words or dates
+        db_path (str): database
+
+    Returns:
+        list: yyyy-mm-dd of the days, oldest first
+    """
+    with _open(db_path) as c:
+        return sorted(
+            {
+                v
+                for v, _ in _matching(
+                    c, _terms(words), _facets(c, None, 10.0, None, None)
+                )
+            }
+        )
+
+
 def day(date, db_path):
     """Images of a day in the order of index.txt
 

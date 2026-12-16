@@ -73,6 +73,14 @@ def test_server(monkeypatch):
             ),
             filename=f.join(common.META_FILE),
         )
+        for d, n, c in (
+            ("11-05", "x.jpg", "Zebra"),
+            ("11-06", "y.jpg", "Kite"),
+            ("11-07", "z.jpg", "Zebra again"),
+        ):
+            g = pkio.mkdir_parent("a/2006/" + d)
+            g.join(n).write(c)
+            g.join("index.txt").write(n + " " + c + "\n")
         with _server() as url:
             pkunit.pkok(b"Search..." in _get("/"), "missing search box")
             r = pkjson.load_any(_get("/search?q=beach"))
@@ -111,7 +119,29 @@ def test_server(monkeypatch):
             pkunit.pkok(
                 'rel="prev" href="/day/2006-11-03"' in r, "missing prev in html={}", r
             )
+            pkunit.pkok(
+                'rel="next" href="/day/2006-11-05"' in r, "missing next in html={}", r
+            )
+            r = _get("/day/2006-11-07").decode()
             pkunit.pkok('rel="next"' not in r, "unexpected next in html={}", r)
+            # paging goes through the days of a search
+            r = _get("/day/2006-11-05?q=zebra").decode()
+            for x in (
+                'rel="next" href="/day/2006-11-07" data-calendar="2006-11-06"',
+                'rel="prev" hidden data-calendar="2006-11-04" data-match=""',
+            ):
+                pkunit.pkok(x in r, "missing={} in html={}", x, r)
+            # a day which the search does not find pages by the calendar
+            r = _get("/day/2006-11-06?q=zebra").decode()
+            for x in (
+                'rel="next" href="/day/2006-11-07"',
+                'rel="prev" href="/day/2006-11-05"',
+            ):
+                pkunit.pkok(x in r, "missing={} in html={}", x, r)
+            r = _get("/day/2006-11-05").decode()
+            pkunit.pkok(
+                'rel="next" href="/day/2006-11-06"' in r, "missing next in html={}", r
+            )
             pkunit.pkok("Search..." in r, "missing search box in html={}", r)
             pkunit.pkeq(b"converted", _get("/thumb/2006-11-02/a.jpg"))
             pkunit.pkeq(b"converted", _get("/large/2006-11-02/a.jpg"))
