@@ -16,9 +16,21 @@ import subprocess
 BROWSER_MOVIE = re.compile(r"\.(m4v|mov|mp4)$", flags=re.IGNORECASE)
 BROWSER_STILL = re.compile(r"\.(gif|jpeg|jpg|png)$", flags=re.IGNORECASE)
 
+_GALLERY_HEIGHT = "600"
+
 _THUMB_HEIGHT = "200"
 
 # The temporary names of atomic_write do not give the format, so commands must
+
+
+def gallery(src, dst):
+    """Jpg for the rows of a day, larger than thumb
+
+    Args:
+        src (str): image or movie
+        dst (str): jpg to write
+    """
+    _thumb(src, dst, _GALLERY_HEIGHT, "80%", "2")
 
 
 def movie(src, dst):
@@ -53,23 +65,7 @@ def thumb(src, dst):
         src (str): image or movie
         dst (str): jpg to write
     """
-    if rnpix.common.MOVIE.search(src):
-        _write(
-            dst,
-            lambda p: subprocess.check_call(
-                _ffmpeg(src)
-                # qscale is 1-31 with 1 best
-                + ["-frames:v", "1", "-qscale:v", "4"]
-                + ["-vf", f"scale=-1:{_THUMB_HEIGHT}", "-f", "mjpeg", p],
-            ),
-        )
-        return
-    _magick(
-        src,
-        dst,
-        ["-thumbnail", "x" + _THUMB_HEIGHT, "-quality", "50%"]
-        + ["-background", "white", "-alpha", "remove"],
-    )
+    _thumb(src, dst, _THUMB_HEIGHT, "50%", "4")
 
 
 def _ffmpeg(src):
@@ -100,6 +96,26 @@ def _magick(src, dst, options):
         _write(dst, _preview)
     else:
         _write(dst, lambda p: _convert(src, p))
+
+
+def _thumb(src, dst, height, quality, qscale):
+    if rnpix.common.MOVIE.search(src):
+        _write(
+            dst,
+            lambda p: subprocess.check_call(
+                _ffmpeg(src)
+                # qscale is 1-31 with 1 best
+                + ["-frames:v", "1", "-qscale:v", qscale]
+                + ["-vf", f"scale=-1:{height}", "-f", "mjpeg", p],
+            ),
+        )
+        return
+    _magick(
+        src,
+        dst,
+        ["-thumbnail", "x" + height, "-quality", quality]
+        + ["-background", "white", "-alpha", "remove"],
+    )
 
 
 def _write(dst, writer):
