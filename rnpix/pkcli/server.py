@@ -21,6 +21,9 @@ import rnpix.render
 import shutil
 import urllib.parse
 
+# More folders than an archive has
+_ALL = 1 << 30
+
 _CACHE_DIR = "~/.cache/rnpix/web"
 
 _FIGURE_HTML = (
@@ -28,12 +31,12 @@ _FIGURE_HTML = (
     + "<figcaption>{caption}</figcaption></figure>\n"
 )
 
+# Folders in the results of a search
+_LIMIT = 10
+
 _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/png")
 
 _NAV_HTML = '<nav class="days"><span>{prev}</span><span>{next}</span></nav>\n'
-
-# Folders in the results of a search
-_LIMIT = 10
 
 # Thumbnails in a search result
 _ROW = 10
@@ -94,7 +97,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if p == ["suggest"]:
             return self._suggest(urllib.parse.parse_qs(u.query).get("q", [""])[0])
         if len(p) == 2 and p[0] == "day":
-            return self._day(p[1])
+            return self._day(
+                p[1], urllib.parse.parse_qs(u.query).get("q", [""])[0].strip()
+            )
         if len(p) == 3 and p[0] in ("large", "thumb", "view"):
             return self._image(*p)
         self.send_error(404)
@@ -102,15 +107,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pkdc(fmt % args)
 
-    def _day(self, date):
+    def _day(self, date, query):
         if not (r := rnpix.database.day(date, self.server.db_path)):
             return self.send_error(404)
-        n = rnpix.database.neighbors(date, self.server.db_path)
+        c = rnpix.database.neighbors(date, self.server.db_path)
+        m = (query and self._matching_neighbors(date, query)) or c
         self._page(
             f'<h1 class="date">{html.escape(date)}</h1>\n'
             + _NAV_HTML.format(
-                next=_nav_link(n.next, "{} &rarr;", "next"),
-                prev=_nav_link(n.prev, "&larr; {}", "prev"),
+                next=_nav_link(c.next, m.next, "{} &rarr;", "next"),
+                prev=_nav_link(c.prev, m.prev, "&larr; {}", "prev"),
             )
             + '<div id="gallery">\n'
             + "".join(
@@ -134,6 +140,25 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         else:
             return self.send_error(404)
         self._reply_file(*self._render(kind, date, v))
+
+    def _matching_dates(self, query):
+        """All days a search finds, not only the first few shown"""
+        if r := rnpix.database.dates([query], self.server.db_path):
+            return r
+        if self.server.ollama:
+            return sorted(v.date for v in self._similar(query, limit=_ALL))
+        return []
+
+    def _matching_neighbors(self, date, query):
+        """Days before and after date among those which match, or None"""
+        d = self._matching_dates(query)
+        if date not in d:
+            return None
+        i = d.index(date)
+        return PKDict(
+            next=d[i + 1] if i + 1 < len(d) else None,
+            prev=d[i - 1] if i else None,
+        )
 
     def _page(self, day):
         """The search box, followed by the images of a day"""
@@ -265,7 +290,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             "application/json",
         )
 
-    def _similar(self, query):
+    def _similar(self, query, limit=_LIMIT):
         d, w = rnpix.database.query_parts(query)
         # a date alone is not a meaning, so there is nothing to compare
         if not w or not rnpix.database.has_embeddings(self.server.db_path):
@@ -283,7 +308,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             v,
             self.server.db_path,
             dates=d,
-            limit=_LIMIT,
+            limit=limit,
             min_score=self.server.min_score,
         )
 
@@ -295,10 +320,20 @@ def _exists(image):
     )
 
 
-def _nav_link(date, label, rel):
-    if not date:
+def _nav_link(calendar, match, label, rel):
+    """Link to the day which match gives, or calendar if the page has no search
+
+    The script picks between the two when the search changes.
+    """
+    if not (calendar or match):
         return ""
-    return f'<a rel="{rel}" href="/day/{date}">' + label.format(date) + "</a>"
+    return (
+        f'<a rel="{rel}"'
+        + (f' href="/day/{match}"' if match else " hidden")
+        + f' data-calendar="{calendar or ""}" data-match="{match or ""}">'
+        + (label.format(match) if match else "")
+        + "</a>"
+    )
 
 
 def _server(

@@ -21,10 +21,12 @@ input {
     color: #fafafa;
     font-size: 20px;
     max-width: 100%;
-    padding: 4px 8px;
+    padding: 4px 2rem 4px 8px;
     width: 20em;
 }
 #box { display: inline-block; max-width: 100%; position: relative; }
+#clear { background: none; border: 0; color: #a3a3a3; cursor: pointer; font-size: 1.5rem; line-height: 1; padding: 0 0.5rem; position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+#clear:hover { color: #fafafa; }
 #words { background: #171717; border: 1px solid #606060; box-sizing: border-box; left: 0; min-width: 100%; position: absolute; top: 100%; z-index: 5; }
 #words:empty { display: none; }
 #words.stale { opacity: 0.5; pointer-events: none; }
@@ -63,6 +65,7 @@ figcaption { color: #a3a3a3; font-size: 0.875rem; overflow-wrap: anywhere; paddi
 <input id="q" type="text" placeholder="Search..." role="combobox"
     aria-label="Search" aria-autocomplete="list" aria-controls="words"
     aria-expanded="false">
+<button id="clear" type="button" aria-label="Clear search" hidden>&times;</button>
 <div id="words" role="listbox" aria-label="Words"></div>
 </div>
 <div id="results"></div>
@@ -106,9 +109,14 @@ var wordsBox = document.getElementById("words");
 function choose(i) {
     var m = /(^|\s)(\S+)$/.exec(q.value);
     q.value = q.value.slice(0, m.index + m[1].length) + choices[i] + " ";
+    show_clear();
     q.focus();
     clear();
     search();
+}
+
+function show_clear() {
+    document.getElementById("clear").hidden = !q.value;
 }
 
 function clear() {
@@ -284,9 +292,14 @@ lightbox.ontouchend = function (e) {
 };
 
 // the query stays with the day when moving between days
+// and with a search, they go to the days which match it, not the next days
 function sync_links() {
+    var searching = !!location.search;
     document.querySelectorAll("nav.days a").forEach(function (a) {
-        a.search = location.search;
+        var d = searching ? a.dataset.match : a.dataset.calendar;
+        a.hidden = !d;
+        a.href = "/day/" + d + location.search;
+        a.textContent = a.rel === "prev" ? "\u2190 " + d : d + " \u2192";
     });
 }
 
@@ -307,18 +320,27 @@ document.onkeydown = function (e) {
     }
     var l = document.querySelector(
         "nav.days a[rel=" + (e.key === "ArrowLeft" ? "prev" : e.key === "ArrowRight" ? "next" : "none") + "]");
-    if (l) {
+    if (l && !l.hidden) {
         location = l.href;
     }
 };
 
 q.value = new URLSearchParams(location.search).get("q") || "";
+show_clear();
 // a word is finished at a space or return; clearing the box also shows the day
 q.oninput = function () {
+    show_clear();
     suggest();
     if (!q.value.trim() || /\s$/.test(q.value)) {
         search();
     }
+};
+document.getElementById("clear").onclick = function () {
+    q.value = "";
+    show_clear();
+    clear();
+    search();
+    q.focus();
 };
 q.onkeydown = function (e) {
     var k = e.key;
