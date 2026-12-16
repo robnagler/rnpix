@@ -11,6 +11,8 @@ def test_server(monkeypatch):
     from pykern import pkio, pkjson, pkunit
     from pykern.pkcollections import PKDict
     from rnpix import common
+    import os
+    import shutil
     import subprocess
     import urllib.error
     import urllib.request
@@ -32,6 +34,11 @@ def test_server(monkeypatch):
         return 200
 
     monkeypatch.setattr(subprocess, "check_call", _convert)
+    # the programs are present, though they are not run, until the file is made.
+    # The server is a process, so a later patch would not reach it.
+    monkeypatch.setattr(
+        shutil, "which", lambda x: None if os.path.exists("no-programs") else x
+    )
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("a/2006/11-02")
         for n, v in (
@@ -111,6 +118,7 @@ def test_server(monkeypatch):
             for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
             pkunit.pkok("gone.jpg" not in r, "missing file in html={}", r)
+            pkunit.pkok('<div class="tile"><img' in r, "missing tile in html={}", r)
             for x in (
                 '<h1 class="date">2006-11-02</h1>',
                 'rel="next" href="/day/2006-11-03"',
@@ -186,6 +194,12 @@ def test_server(monkeypatch):
             ):
                 pkunit.pkeq(404, _status(x))
             pkunit.pkeq(403, _status("/", Host="example.com"))
+            pkio.write_text("no-programs", "")
+            # a jpg is sent as it is and other files have placeholders
+            pkunit.pkeq(b"seagull", _get("/thumb/2006-11-03/d.jpg"))
+            for n, e in (("2006-11-02/b.heic", "heic"), ("2006-11-02/e.avi", "avi")):
+                r = _get("/thumb/" + n).decode()
+                pkunit.pkok(f">{e}</text>" in r, "missing placeholder={} in {}", e, r)
 
 
 @contextlib.contextmanager

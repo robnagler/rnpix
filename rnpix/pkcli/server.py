@@ -27,7 +27,7 @@ _ALL = 1 << 30
 _CACHE_DIR = "~/.cache/rnpix/web"
 
 _FIGURE_HTML = (
-    '<figure><img src="{large}" data-view="{view}" data-movie="{movie}">'
+    '<figure><div class="tile"><img src="{large}" data-view="{view}" data-movie="{movie}"></div>'
     + "<figcaption>{caption}</figcaption></figure>\n"
 )
 
@@ -37,6 +37,13 @@ _LIMIT = 10
 _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/png")
 
 _NAV_HTML = '<nav class="days"><span>{prev}</span><span>{next}</span></nav>\n'
+
+_PLACEHOLDER_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 4 3">'
+    + '<rect width="4" height="3" fill="#404040"/>'
+    + '<text x="2" y="1.7" font-size="0.5" text-anchor="middle" fill="#a3a3a3" '
+    + 'font-family="sans-serif">{ext}</text></svg>'
+)
 
 # Thumbnails in a search result
 _ROW = 10
@@ -139,7 +146,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 break
         else:
             return self.send_error(404)
-        self._reply_file(*self._render(kind, date, v))
+        try:
+            r = self._render(kind, date, v)
+        except rnpix.render.Unavailable:
+            return self._placeholder(v.name)
+        self._reply_file(*r)
 
     def _matching_dates(self, query):
         """All days a search finds, not only the first few shown"""
@@ -169,6 +180,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             "text/html; charset=utf-8",
         )
 
+    def _placeholder(self, name):
+        """Stands in for a file which cannot be converted"""
+        self._reply(
+            _PLACEHOLDER_SVG.format(
+                ext=html.escape(os.path.splitext(name)[1][1:].lower())
+            ).encode(),
+            "image/svg+xml",
+        )
+
     def _render(self, kind, date, image):
         """Path and type of the file to send, converting it if necessary"""
 
@@ -180,6 +200,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             cache.use(d)
             return d
 
+        def _original(path):
+            return path, _MIME[os.path.splitext(path)[1][1:].lower()]
+
         def _source():
             """A jpg of the same name, if there is one, is preferred"""
             j = os.path.join(image.day, re.sub(r"\w+$", "jpg", image.name))
@@ -188,15 +211,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return os.path.join(image.day, image.name)
 
         if kind in ("large", "thumb"):
-            return (
-                _cache(
-                    self.server.image_cache,
-                    _source(),
-                    "jpg",
-                    rnpix.render.gallery if kind == "large" else rnpix.render.thumb,
-                ),
-                "image/jpeg",
-            )
+            try:
+                return (
+                    _cache(
+                        self.server.image_cache,
+                        _source(),
+                        "jpg",
+                        rnpix.render.gallery if kind == "large" else rnpix.render.thumb,
+                    ),
+                    "image/jpeg",
+                )
+            except rnpix.render.Unavailable:
+                # what browsers show is better than nothing
+                if rnpix.render.BROWSER_STILL.search(s := _source()):
+                    return _original(s)
+                raise
         s = os.path.join(image.day, image.name)
         if rnpix.common.MOVIE.search(image.name):
             if rnpix.render.BROWSER_MOVIE.search(image.name):
@@ -208,7 +237,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not rnpix.render.BROWSER_STILL.search(image.name):
             s = _source()
         if rnpix.render.BROWSER_STILL.search(s):
-            return s, _MIME[os.path.splitext(s)[1][1:].lower()]
+            return _original(s)
         return (
             _cache(self.server.image_cache, s, "jpg", rnpix.render.still),
             "image/jpeg",

@@ -46,6 +46,9 @@ nav.days a:hover { text-decoration: underline; }
 figure { flex: 1 1 220px; margin: 0; min-width: 0; }
 figure img, video { display: block; height: auto; width: 100%; }
 figure img { cursor: pointer; }
+.tile { position: relative; }
+/* a movie is a thumbnail with a play button over it */
+figure.movie .tile::after { background: rgba(0, 0, 0, 0.55) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M8 5v14l11-7z'/%3E%3C/svg%3E") center / 60% no-repeat; border-radius: 50%; content: ""; height: 4rem; left: 50%; margin: -2rem 0 0 -2rem; pointer-events: none; position: absolute; top: 50%; width: 4rem; }
 figcaption { color: #a3a3a3; font-size: 0.875rem; overflow-wrap: anywhere; padding: 6px 2px 16px; }
 #lightbox { background: #000; border: 0; color: #fafafa; height: 100vh; max-height: none; max-width: none; padding: 0; width: 100vw; }
 #lightbox[open] { display: flex; flex-direction: column; }
@@ -261,6 +264,7 @@ function close_photo() {
 
 items.forEach(function (f, n) {
     var i = f.querySelector("img");
+    f.classList.toggle("movie", !!i.dataset.movie);
     i.onload = function () { fit(i); };
     if (i.complete) {
         fit(i);

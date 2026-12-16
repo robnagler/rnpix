@@ -8,6 +8,7 @@
 def test_click(monkeypatch):
     from pykern import pkio, pkunit
     from rnpix.pkcli import generate
+    import shutil
     import subprocess
 
     def _convert(args):
@@ -15,6 +16,8 @@ def test_click(monkeypatch):
         pkio.write_text(args[-1].removeprefix("jpg:"), "")
 
     monkeypatch.setattr(subprocess, "check_call", _convert)
+    # the programs need not be installed, because they are not run
+    monkeypatch.setattr(shutil, "which", lambda x: x)
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("2006/11-02")
         for n in ("a.jpg", "b.heic", "c.mov", "d.avi", "e.arw", "e.jpg"):
@@ -38,6 +41,7 @@ def test_click(monkeypatch):
 def test_failed_conversion(monkeypatch):
     from pykern import pkio, pkunit
     from rnpix.pkcli import generate
+    import shutil
     import subprocess
 
     def _convert(args):
@@ -47,6 +51,8 @@ def test_failed_conversion(monkeypatch):
             raise subprocess.CalledProcessError(1, args)
 
     monkeypatch.setattr(subprocess, "check_call", _convert)
+    # the programs need not be installed, because they are not run
+    monkeypatch.setattr(shutil, "which", lambda x: x)
     with pkunit.save_chdir_work():
         d = pkio.mkdir_parent("2006/11-02")
         d.join("a.avi").write("")
