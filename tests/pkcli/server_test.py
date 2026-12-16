@@ -81,6 +81,8 @@ def test_server(monkeypatch):
             g = pkio.mkdir_parent("a/2006/" + d)
             g.join(n).write(c)
             g.join("index.txt").write(n + " " + c + "\n")
+        # a day without an index.txt
+        pkio.mkdir_parent("a/2006/11-09").join("w.jpg").write("bare")
         with _server() as url:
             pkunit.pkok(b"Search..." in _get("/"), "missing search box")
             r = pkjson.load_any(_get("/search?q=beach"))
@@ -123,7 +125,20 @@ def test_server(monkeypatch):
                 'rel="next" href="/day/2006-11-05"' in r, "missing next in html={}", r
             )
             r = _get("/day/2006-11-07").decode()
+            pkunit.pkok(
+                'rel="next" href="/day/2006-11-09"' in r,
+                "missing bare next in html={}",
+                r,
+            )
+            r = _get("/day/2006-11-09").decode()
+            for x in (
+                'rel="prev" href="/day/2006-11-07"',
+                'data-view="/view/2006-11-09/w.jpg"',
+                "<figcaption></figcaption>",
+            ):
+                pkunit.pkok(x in r, "missing={} in html={}", x, r)
             pkunit.pkok('rel="next"' not in r, "unexpected next in html={}", r)
+            pkunit.pkeq(b"bare", _get("/view/2006-11-09/w.jpg"))
             # paging goes through the days of a search
             r = _get("/day/2006-11-05?q=zebra").decode()
             for x in (

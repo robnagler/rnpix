@@ -137,24 +137,29 @@ def date_time_parse(path):
     return datetime.datetime(*list(map(int, d)))
 
 
-def day_dirs(root):
+def day_dirs(root, bare=False):
     """Day directories with an index.txt in an archive, year, or day
 
     Only yyyy/mm-dd at the top of root is searched.
 
     Args:
         root (py.path): archive, year, or day directory
+        bare (bool): the days without an index.txt instead [False]
 
     Returns:
         list: py.path of each day
     """
-    if _DAY_DIR.search(str(root)):
-        p = ""
-    elif _YEAR.search(root.basename):
-        p = "[0-9][0-9]-[0-9][0-9]/"
-    else:
-        p = "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
-    return [f.dirpath() for f in pykern.pkio.sorted_glob(root.join(p + "index.txt"))]
+    if bare:
+        p = _day_prefix(root)
+        return [
+            d
+            for d in ([root] if not p else pykern.pkio.sorted_glob(root.join(p[:-1])))
+            if d.check(dir=True) and not d.join("index.txt").check()
+        ]
+    return [
+        f.dirpath()
+        for f in pykern.pkio.sorted_glob(root.join(_day_prefix(root) + "index.txt"))
+    ]
 
 
 def embedding_blob(packed):
@@ -432,6 +437,15 @@ def user_lock():
         if is_locked:
             os.remove(lock_pid)
             os.rmdir(lock_d)
+
+
+def _day_prefix(root):
+    """Glob below root of its day directories, empty if root is a day"""
+    if _DAY_DIR.search(str(root)):
+        return ""
+    if _YEAR.search(root.basename):
+        return "[0-9][0-9]-[0-9][0-9]/"
+    return "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
 
 
 def _fix_index(d, old, new):

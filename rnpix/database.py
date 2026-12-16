@@ -38,6 +38,10 @@ _CONTRACTIONS = tuple(
     )
 )
 
+_DAYS = "select date from image union select date from bare_day"
+
+_JPG = re.compile(r"\.jpe?g$", flags=re.IGNORECASE)
+
 _LOCK = threading.Lock()
 
 _VECTORS = PKDict()
@@ -54,6 +58,7 @@ create virtual table image_fts using fts5(
     caption, keywords, tokenize="unicode61"
 );
 create virtual table image_vocab using fts5vocab(image_fts, "instance");
+create table bare_day(date text primary key, day text);
 """
 
 
@@ -76,6 +81,12 @@ def build(dirs, db_path):
                         i += 1
                         if not i % 100:
                             pkdlog("days={}", i)
+                    for d in rnpix.common.day_dirs(pykern.pkio.py_path(r), bare=True):
+                        if _bare_images(d):
+                            c.execute(
+                                "insert or ignore into bare_day values (?, ?)",
+                                (_date(d), str(d)),
+                            )
 
     p = _path(db_path)
     pykern.pkio.mkdir_parent_only(p)
@@ -107,6 +118,8 @@ def dates(words, db_path):
 def day(date, db_path):
     """Images of a day in the order of index.txt
 
+    A day without an index.txt has its images in file order and no captions.
+
     Args:
         date (str): yyyy-mm-dd
         db_path (str): database
@@ -115,13 +128,24 @@ def day(date, db_path):
         list: PKDict(caption, day, name); empty if date is unknown
     """
     with _open(db_path) as c:
-        return [
+        if rv := [
             PKDict(caption=x, day=d, name=n)
             for d, n, x in c.execute(
                 "select day, name, caption from image where date = ? order by id",
                 (date,),
             )
-        ]
+        ]:
+            return rv
+        if not (
+            r := c.execute(
+                "select day from bare_day where date = ?", (date,)
+            ).fetchone()
+        ):
+            return []
+    return [
+        PKDict(caption="", day=r[0], name=n)
+        for n in _bare_images(pykern.pkio.py_path(r[0]))
+    ]
 
 
 def similar(vector, db_path, limit=10, min_score=0.6, dates=()):
@@ -156,7 +180,7 @@ def check(db_path):
     with _open(db_path) as c:
         t = {r[0] for r in c.execute("select name from sqlite_master")}
         e = {r[1] for r in c.execute("pragma table_info(image)")}
-    if "image_vocab" not in t or "embedding" not in e:
+    if not {"bare_day", "image_vocab"} <= t or "embedding" not in e:
         raise AssertionError(
             f"database={_path(db_path)} is from an older version; run rnpix db build"
         )
@@ -204,7 +228,7 @@ def has_embeddings(db_path):
 
 
 def neighbors(date, db_path):
-    """Days before and after date which have images
+    """Days before and after date which have images, with or without an index.txt
 
     Args:
         date (str): yyyy-mm-dd
@@ -216,10 +240,10 @@ def neighbors(date, db_path):
     with _open(db_path) as c:
         return PKDict(
             next=c.execute(
-                "select min(date) from image where date > ?", (date,)
+                f"select min(date) from ({_DAYS}) where date > ?", (date,)
             ).fetchone()[0],
             prev=c.execute(
-                "select max(date) from image where date < ?", (date,)
+                f"select max(date) from ({_DAYS}) where date < ?", (date,)
             ).fetchone()[0],
         )
 
@@ -274,6 +298,29 @@ def search(
         )
 
 
+def _bare_images(day_dir):
+    """Names of the images of a day which has no index.txt
+
+    There is one name for each shot, a jpg if there is one, because
+    the files of a shot share a basename.
+
+    Args:
+        day_dir (py.path): day directory
+
+    Returns:
+        list: names in the order of the first file of each shot
+    """
+    rv = PKDict()
+    for f in pykern.pkio.sorted_glob(day_dir.join("*")):
+        if not (f.check(file=True) and rnpix.common.KNOWN_EXT.search(f.basename)):
+            continue
+        if f.purebasename not in rv or (
+            _JPG.search(f.basename) and not _JPG.search(rv[f.purebasename])
+        ):
+            rv[f.purebasename] = f.basename
+    return list(rv.values())
+
+
 def _build_day(cursor, day_dir):
     def _rows():
         m = rnpix.common.meta_read(day_dir)
@@ -282,7 +329,7 @@ def _build_day(cursor, day_dir):
             yield PKDict(
                 camera=x.get("camera"),
                 caption=v or "",
-                date=f"{day_dir.dirpath().basename}-{day_dir.basename}",
+                date=_date(day_dir),
                 day=str(day_dir),
                 # an embedding describes the caption it was made from
                 embedding=(
@@ -308,6 +355,10 @@ def _build_day(cursor, day_dir):
             "insert into image_fts(rowid, caption, keywords) values (?, ?, ?)",
             (i, _expand(r.caption), _expand(r.keywords)),
         )
+
+
+def _date(day_dir):
+    return f"{day_dir.dirpath().basename}-{day_dir.basename}"
 
 
 def _expand(text):
