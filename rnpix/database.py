@@ -471,6 +471,22 @@ def _vectors(db_path):
 def _matching(cursor, terms, facets):
     """Date and path of each day which has every term"""
 
+    def _bare():
+        """Days without an index.txt, which only date terms can find"""
+        if (
+            not terms
+            or facets.sql != "true"
+            or not all(_DATE_TERM_RE.search(t.text) for t in terms)
+        ):
+            return set()
+        return set(
+            cursor.execute(
+                "select date, day from bare_day where "
+                + " and ".join(["replace(date, '-', '') like ?"] * len(terms)),
+                [t.text + "%" for t in terms],
+            )
+        )
+
     def _days(sql, values):
         return set(
             cursor.execute(
@@ -494,7 +510,7 @@ def _matching(cursor, terms, facets):
     rv = _days("image where true", ())
     for t in terms:
         rv &= _term(t)
-    return rv
+    return rv | _bare()
 
 
 def _search(cursor, terms, facets, limit):
@@ -516,6 +532,7 @@ def _search(cursor, terms, facets, limit):
                 where day = ? and {facets.sql} order by id limit 1""",
                 (day, *facets.args),
             ).fetchone()
+            or ((_bare_images(pykern.pkio.py_path(day)) or [""])[0], "")
         )
 
     d = _matching(cursor, terms, facets)

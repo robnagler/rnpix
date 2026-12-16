@@ -139,6 +139,12 @@ def test_server(monkeypatch):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
             pkunit.pkok('rel="next"' not in r, "unexpected next in html={}", r)
             pkunit.pkeq(b"bare", _get("/view/2006-11-09/w.jpg"))
+            # a date finds a day without an index.txt
+            r = pkjson.load_any(_get("/search?q=20061109"))
+            pkunit.pkeq(
+                ["2006-11-09", "", ["/thumb/2006-11-09/w.jpg"]],
+                [r[0].date, r[0].caption, r[0].thumbs],
+            )
             # paging goes through the days of a search
             r = _get("/day/2006-11-05?q=zebra").decode()
             for x in (
