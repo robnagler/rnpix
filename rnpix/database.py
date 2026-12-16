@@ -40,6 +40,8 @@ _CONTRACTIONS = tuple(
 
 _DAYS = "select date from image union select date from bare_day"
 
+_JPG = re.compile(r"\.jpe?g$", flags=re.IGNORECASE)
+
 _LOCK = threading.Lock()
 
 _VECTORS = PKDict()
@@ -79,11 +81,12 @@ def build(dirs, db_path):
                         i += 1
                         if not i % 100:
                             pkdlog("days={}", i)
-                    for d in rnpix.common.bare_day_dirs(pykern.pkio.py_path(r)):
-                        c.execute(
-                            "insert or ignore into bare_day values (?, ?)",
-                            (_date(d), str(d)),
-                        )
+                    for d in rnpix.common.day_dirs(pykern.pkio.py_path(r), bare=True):
+                        if _bare_images(d):
+                            c.execute(
+                                "insert or ignore into bare_day values (?, ?)",
+                                (_date(d), str(d)),
+                            )
 
     p = _path(db_path)
     pykern.pkio.mkdir_parent_only(p)
@@ -141,7 +144,7 @@ def day(date, db_path):
             return []
     return [
         PKDict(caption="", day=r[0], name=n)
-        for n in rnpix.common.bare_images(pykern.pkio.py_path(r[0]))
+        for n in _bare_images(pykern.pkio.py_path(r[0]))
     ]
 
 
@@ -293,6 +296,29 @@ def search(
                 limit=int(limit),
             )
         )
+
+
+def _bare_images(day_dir):
+    """Names of the images of a day which has no index.txt
+
+    There is one name for each shot, a jpg if there is one, because
+    the files of a shot share a basename.
+
+    Args:
+        day_dir (py.path): day directory
+
+    Returns:
+        list: names in the order of the first file of each shot
+    """
+    rv = PKDict()
+    for f in pykern.pkio.sorted_glob(day_dir.join("*")):
+        if not (f.check(file=True) and rnpix.common.KNOWN_EXT.search(f.basename)):
+            continue
+        if f.purebasename not in rv or (
+            _JPG.search(f.basename) and not _JPG.search(rv[f.purebasename])
+        ):
+            rv[f.purebasename] = f.basename
+    return list(rv.values())
 
 
 def _build_day(cursor, day_dir):
