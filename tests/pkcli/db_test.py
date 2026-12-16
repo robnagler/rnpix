@@ -143,6 +143,42 @@ def test_word_forms():
         pkunit.pkeq(["2006-11-03"], _days("geese"))
 
 
+def test_bare_days():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        pkio.mkdir_parent("a/2006/11-02").join("index.txt").write("a.jpg A bench\n")
+        pkio.mkdir_parent("a/2006/11-04").join("index.txt").write("a.jpg A bench\n")
+        d = pkio.mkdir_parent("a/2006/11-03")
+        # one shot of a jpg and a heic, shown as the jpg
+        for n in ("b.heic", "b.jpg", "a.heic", "notes.txt"):
+            d.join(n).write("x")
+        pkio.mkdir_parent("a/2006/11-03/200").join("c.jpg").write("x")
+        # no images
+        pkio.mkdir_parent("a/2006/11-05").join("notes.txt").write("x")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            [("a.heic", ""), ("b.jpg", "")],
+            [(v.name, v.caption) for v in database.day("2006-11-03", "x.sqlite")],
+        )
+        pkunit.pkeq([], database.day("2006-11-05", "x.sqlite"))
+        pkunit.pkeq(
+            dict(next="2006-11-03", prev=None),
+            database.neighbors("2006-11-02", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            dict(next="2006-11-04", prev="2006-11-02"),
+            database.neighbors("2006-11-03", "x.sqlite"),
+        )
+        # search does not list days without captions
+        pkunit.pkeq(
+            ["2006-11-04", "2006-11-02"],
+            [v.date for v in database.search(["2006"], "x.sqlite")],
+        )
+        pkunit.pkeq(["2006-11-02", "2006-11-04"], database.dates(["2006"], "x.sqlite"))
+
+
 def test_dates():
     from pykern import pkio, pkunit
     from rnpix import database

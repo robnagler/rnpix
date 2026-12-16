@@ -104,6 +104,8 @@ STOP_WORDS = set(
 
 _DAY_DIR = re.compile(r"/[12]\d{3}/\d\d-\d\d$")
 
+_JPG = re.compile(r"\.jpe?g$", flags=re.IGNORECASE)
+
 _YEAR = re.compile(r"^[12]\d{3}$")
 
 META_FILE = "meta.json"
@@ -137,6 +139,48 @@ def date_time_parse(path):
     return datetime.datetime(*list(map(int, d)))
 
 
+def bare_day_dirs(root):
+    """Day directories with images but no index.txt in an archive, year, or day
+
+    Only yyyy/mm-dd at the top of root is searched.
+
+    Args:
+        root (py.path): archive, year, or day directory
+
+    Returns:
+        list: py.path of each day
+    """
+    p = _day_prefix(root)
+    return [
+        d
+        for d in ([root] if not p else pykern.pkio.sorted_glob(root.join(p[:-1])))
+        if d.check(dir=True) and not d.join("index.txt").check() and bare_images(d)
+    ]
+
+
+def bare_images(day_dir):
+    """Names of the images of a day which has no index.txt
+
+    There is one name for each shot, a jpg if there is one, because
+    the files of a shot share a basename.
+
+    Args:
+        day_dir (py.path): day directory
+
+    Returns:
+        list: names in the order of the first file of each shot
+    """
+    rv = PKDict()
+    for f in pykern.pkio.sorted_glob(day_dir.join("*")):
+        if not (f.check(file=True) and KNOWN_EXT.search(f.basename)):
+            continue
+        if f.purebasename not in rv or (
+            _JPG.search(f.basename) and not _JPG.search(rv[f.purebasename])
+        ):
+            rv[f.purebasename] = f.basename
+    return list(rv.values())
+
+
 def day_dirs(root):
     """Day directories with an index.txt in an archive, year, or day
 
@@ -148,13 +192,10 @@ def day_dirs(root):
     Returns:
         list: py.path of each day
     """
-    if _DAY_DIR.search(str(root)):
-        p = ""
-    elif _YEAR.search(root.basename):
-        p = "[0-9][0-9]-[0-9][0-9]/"
-    else:
-        p = "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
-    return [f.dirpath() for f in pykern.pkio.sorted_glob(root.join(p + "index.txt"))]
+    return [
+        f.dirpath()
+        for f in pykern.pkio.sorted_glob(root.join(_day_prefix(root) + "index.txt"))
+    ]
 
 
 def embedding_blob(packed):
@@ -432,6 +473,15 @@ def user_lock():
         if is_locked:
             os.remove(lock_pid)
             os.rmdir(lock_d)
+
+
+def _day_prefix(root):
+    """Glob below root of its day directories, empty if root is a day"""
+    if _DAY_DIR.search(str(root)):
+        return ""
+    if _YEAR.search(root.basename):
+        return "[0-9][0-9]-[0-9][0-9]/"
+    return "[12][0-9][0-9][0-9]/[0-9][0-9]-[0-9][0-9]/"
 
 
 def _fix_index(d, old, new):
