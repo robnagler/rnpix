@@ -10,20 +10,11 @@ the images. Captions are never changed by rnpix.
 Demo
 ----
 
-https://rnpix.github.io shows the static mode on public domain images
-from NASA on The Commons. Enter words (e.g. Apollo), years (e.g. 1973),
-months (e.g. 196812), or days (e.g. 19730208). The source for the demo is
+https://rnpix.github.io shows the static mode (legacy, see below) on
+public domain images from NASA on The Commons. Enter words
+(e.g. Apollo), years (e.g. 1973), months (e.g. 196812), or days
+(e.g. 19730208). The source for the demo is
 https://github.com/rnpix/rnpix.github.io.
-
-Static mode
------------
-
-Static mode needs no server. The pages can be copied to any web host.
-
-* ``rnpix generate`` writes an ``index.html`` and ``200/`` thumbnails in
-  each day directory.
-* ``rnpix indexer`` writes ``rnpix-index.js`` from the captions. The
-  JavaScript search on the home page reads it.
 
 Local server mode
 -----------------
@@ -41,6 +32,18 @@ Set ``$RNPIX_ROOT`` to the archive.
   whole words, the search box suggests completions, and a query which
   matches no words is searched by meaning.
 * ``rnpix db query`` searches from the command line.
+
+Static mode
+-----------
+
+Static mode is legacy. It is kept working, but new features go into local
+server mode, which is the preferred way to use rnpix. Static mode needs no
+server, and the pages can be copied to any web host.
+
+* ``rnpix generate`` writes an ``index.html`` and ``200/`` thumbnails in
+  each day directory.
+* ``rnpix indexer`` writes ``rnpix-index.js`` from the captions. The
+  JavaScript search on the home page reads it.
 
 .. autosummary::
    :toctree: _autosummary
