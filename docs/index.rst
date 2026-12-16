@@ -19,6 +19,14 @@ https://github.com/rnpix/rnpix.github.io.
 Local server mode
 -----------------
 
+Thumbnails and converted images are made with Pillow, which reads heic with
+pillow-heif, so nothing else needs to be installed for photos. ``exiftool``
+is needed for ``rnpix meta`` and for the previews inside raw files, and
+``ffmpeg`` for movie thumbnails and for movies which browsers cannot play.
+``magick`` is used only for formats which Pillow cannot read. A file which
+cannot be converted is shown as a placeholder, and a jpg, gif, or png is
+sent as it is.
+
 The local server searches a SQLite database and makes thumbnails on demand
 in a cache outside the archive. It does not need ``index.html`` or ``200/``.
 Set ``$RNPIX_ROOT`` to the archive.

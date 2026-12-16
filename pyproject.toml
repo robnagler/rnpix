@@ -19,6 +19,7 @@ dependencies = [
     "exif",
     "numpy",
     "pillow",
+    "pillow-heif",
     "pykern",
 ]
 description = "Photo library tools"
