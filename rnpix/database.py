@@ -182,6 +182,27 @@ def has_embeddings(db_path):
     return bool(_vectors(db_path).rows)
 
 
+def neighbors(date, db_path):
+    """Days before and after date which have images
+
+    Args:
+        date (str): yyyy-mm-dd
+        db_path (str): database
+
+    Returns:
+        PKDict: next and prev dates, each None if there is no such day
+    """
+    with _open(db_path) as c:
+        return PKDict(
+            next=c.execute(
+                "select min(date) from image where date > ?", (date,)
+            ).fetchone()[0],
+            prev=c.execute(
+                "select max(date) from image where date < ?", (date,)
+            ).fetchone()[0],
+        )
+
+
 def query_parts(query):
     """Split a query into the dates which filter and the words which are searched
 

@@ -143,6 +143,29 @@ def test_word_forms():
         pkunit.pkeq(["2006-11-03"], _days("geese"))
 
 
+def test_neighbors():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        for d in ("2006/11-02", "2006/11-05", "2007/01-01"):
+            pkio.mkdir_parent("a/" + d).join("index.txt").write("a.jpg A bench\n")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            dict(next="2006-11-05", prev=None),
+            database.neighbors("2006-11-02", "x.sqlite"),
+        )
+        # a date with no images still has neighbors
+        pkunit.pkeq(
+            dict(next="2006-11-05", prev="2006-11-02"),
+            database.neighbors("2006-11-03", "x.sqlite"),
+        )
+        pkunit.pkeq(
+            dict(next=None, prev="2006-11-05"),
+            database.neighbors("2007-01-01", "x.sqlite"),
+        )
+
+
 def test_complete():
     from pykern import pkio, pkunit
     from rnpix import database

@@ -96,6 +96,17 @@ def test_server(monkeypatch):
             for x in ('data-view="/view/2006-11-02/b.heic"', 'data-movie="1"'):
                 pkunit.pkok(x in r, "missing={} in html={}", x, r)
             pkunit.pkok("gone.jpg" not in r, "missing file in html={}", r)
+            for x in (
+                '<h1 class="date">2006-11-02</h1>',
+                'rel="next" href="/day/2006-11-03"',
+            ):
+                pkunit.pkok(x in r, "missing={} in html={}", x, r)
+            pkunit.pkok('rel="prev"' not in r, "unexpected prev in html={}", r)
+            r = _get("/day/2006-11-04").decode()
+            pkunit.pkok(
+                'rel="prev" href="/day/2006-11-03"' in r, "missing prev in html={}", r
+            )
+            pkunit.pkok('rel="next"' not in r, "unexpected next in html={}", r)
             pkunit.pkok("Search..." in r, "missing search box in html={}", r)
             pkunit.pkeq(b"converted", _get("/thumb/2006-11-02/a.jpg"))
             pkunit.pkeq(b"converted", _get("/view/2006-11-02/b.heic"))
