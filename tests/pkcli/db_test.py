@@ -143,6 +143,49 @@ def test_word_forms():
         pkunit.pkeq(["2006-11-03"], _days("geese"))
 
 
+def test_relative_days():
+    from pykern import pkio, pkunit
+    from rnpix import database
+    import sqlite3
+
+    def _stored(path):
+        with sqlite3.connect(path) as c:
+            return sorted(r[0] for r in c.execute("select day from image"))
+
+    with pkunit.save_chdir_work():
+        pkio.mkdir_parent("root/a/2006/11-02").join("index.txt").write(
+            "a.jpg A bench\n"
+        )
+        pkio.mkdir_parent("root/a/2006/11-03").join("c.jpg").write("x")
+        pkio.mkdir_parent("other/2006/11-04").join("index.txt").write("d.jpg A bench\n")
+        database.build(["root/a", "other"], "root/x.sqlite")
+        # relative to the database, if in its folder, else absolute
+        pkunit.pkeq(
+            [str(pkunit.work_dir().join("other/2006/11-04")), "a/2006/11-02"],
+            _stored("root/x.sqlite"),
+        )
+        r = database.day("2006-11-02", "root/x.sqlite")
+        pkunit.pkeq(str(pkunit.work_dir().join("root/a/2006/11-02")), r[0].day)
+        pkunit.pkeq(
+            str(pkunit.work_dir().join("root/a/2006/11-03")),
+            database.day("2006-11-03", "root/x.sqlite")[0].day,
+        )
+        pkunit.pkeq(
+            str(pkunit.work_dir().join("root/a/2006/11-02")),
+            database.search(["bench"], "root/x.sqlite")[1].day,
+        )
+        # moving the archive with the database needs no rebuild
+        pkio.py_path("root").rename(pkio.py_path("moved"))
+        pkunit.pkeq(
+            str(pkunit.work_dir().join("moved/a/2006/11-02")),
+            database.day("2006-11-02", "moved/x.sqlite")[0].day,
+        )
+        pkunit.pkeq(
+            str(pkunit.work_dir().join("moved/a/2006/11-03")),
+            database.day("2006-11-03", "moved/x.sqlite")[0].day,
+        )
+
+
 def test_bare_days():
     from pykern import pkio, pkunit
     from rnpix import database

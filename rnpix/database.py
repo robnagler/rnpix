@@ -68,6 +68,9 @@ def build(dirs, db_path):
     Args:
         dirs (list): roots to search
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
+
+    Days are stored relative to the folder of the database, if they are in it,
+    so the archive and database can be moved together.
     """
 
     def _write(path):
@@ -77,7 +80,7 @@ def build(dirs, db_path):
                 i = 0
                 for r in dirs:
                     for d in rnpix.common.day_dirs(pykern.pkio.py_path(r)):
-                        _build_day(c, d)
+                        _build_day(c, d, base)
                         i += 1
                         if not i % 100:
                             pkdlog("days={}", i)
@@ -85,10 +88,11 @@ def build(dirs, db_path):
                         if _bare_images(d):
                             c.execute(
                                 "insert or ignore into bare_day values (?, ?)",
-                                (_date(d), str(d)),
+                                (_date(d), _relative(d, base)),
                             )
 
     p = _path(db_path)
+    base = p.dirpath()
     pykern.pkio.mkdir_parent_only(p)
     # queries see the old database until the new one is complete
     pykern.pkio.atomic_write(p, writer=_write)
@@ -129,7 +133,7 @@ def day(date, db_path):
     """
     with _open(db_path) as c:
         if rv := [
-            PKDict(caption=x, day=d, name=n)
+            PKDict(caption=x, day=_absolute(db_path, d), name=n)
             for d, n, x in c.execute(
                 "select day, name, caption from image where date = ? order by id",
                 (date,),
@@ -143,8 +147,8 @@ def day(date, db_path):
         ):
             return []
     return [
-        PKDict(caption="", day=r[0], name=n)
-        for n in _bare_images(pykern.pkio.py_path(r[0]))
+        PKDict(caption="", day=_absolute(db_path, r[0]), name=n)
+        for n in _bare_images(pykern.pkio.py_path(_absolute(db_path, r[0])))
     ]
 
 
@@ -294,8 +298,14 @@ def search(
                 terms=_terms(words),
                 facets=_facets(c, camera, float(km), min_rating, near),
                 limit=int(limit),
+                base=_path(db_path).dirpath(),
             )
         )
+
+
+def _absolute(db_path, day):
+    """Day as stored, which is relative to the folder of the database if it is in it"""
+    return os.path.join(_path(db_path).dirpath(), day)
 
 
 def _bare_images(day_dir):
@@ -321,7 +331,7 @@ def _bare_images(day_dir):
     return list(rv.values())
 
 
-def _build_day(cursor, day_dir):
+def _build_day(cursor, day_dir, base):
     def _rows():
         m = rnpix.common.meta_read(day_dir)
         for n, v in rnpix.common.index_captions(day_dir).items():
@@ -330,7 +340,7 @@ def _build_day(cursor, day_dir):
                 camera=x.get("camera"),
                 caption=v or "",
                 date=_date(day_dir),
-                day=str(day_dir),
+                day=_relative(day_dir, base),
                 # an embedding describes the caption it was made from
                 embedding=(
                     rnpix.common.embedding_blob(x.embedding)
@@ -431,6 +441,10 @@ def _path(db_path):
     return rnpix.common.root().join("rnpix.sqlite")
 
 
+def _relative(day_dir, base):
+    return day_dir.relto(base) or str(day_dir)
+
+
 def _terms(words):
     return [
         PKDict(fts=_fts(x), text=x)
@@ -460,7 +474,15 @@ def _vectors(db_path):
                     if r
                     else None
                 ),
-                rows=[PKDict(zip(("date", "day", "name", "caption"), v)) for v in r],
+                rows=[
+                    PKDict(
+                        caption=v[3],
+                        date=v[0],
+                        day=_absolute(db_path, v[1]),
+                        name=v[2],
+                    )
+                    for v in r
+                ],
             )
             # only the latest database is of use
             _VECTORS.clear()
@@ -513,7 +535,7 @@ def _matching(cursor, terms, facets):
     return rv | _bare()
 
 
-def _search(cursor, terms, facets, limit):
+def _search(cursor, terms, facets, limit, base):
     def _best(day):
         """Image matching the most terms, else the first of the day"""
         r = None
@@ -532,10 +554,13 @@ def _search(cursor, terms, facets, limit):
                 where day = ? and {facets.sql} order by id limit 1""",
                 (day, *facets.args),
             ).fetchone()
-            or ((_bare_images(pykern.pkio.py_path(day)) or [""])[0], "")
+            or (
+                (_bare_images(pykern.pkio.py_path(os.path.join(base, day))) or [""])[0],
+                "",
+            )
         )
 
     d = _matching(cursor, terms, facets)
     for v, p in sorted(d, reverse=True)[:limit]:
         n, c = _best(p)
-        yield PKDict(caption=c, date=v, day=p, name=n)
+        yield PKDict(caption=c, date=v, day=os.path.join(base, p), name=n)
