@@ -171,12 +171,27 @@ def test_bare_days():
             dict(next="2006-11-04", prev="2006-11-02"),
             database.neighbors("2006-11-03", "x.sqlite"),
         )
-        # search does not list days without captions
+        # dates find days without captions
+        r = database.search(["2006"], "x.sqlite")
+        pkunit.pkeq(["2006-11-04", "2006-11-03", "2006-11-02"], [v.date for v in r])
+        pkunit.pkeq(("a.heic", ""), (r[1].name, r[1].caption))
+        pkunit.pkeq(
+            ["2006-11-03"], [v.date for v in database.search(["20061103"], "x.sqlite")]
+        )
+        pkunit.pkeq(
+            ["2006-11-03"],
+            [v.date for v in database.search(["200611", "20061103"], "x.sqlite")],
+        )
+        pkunit.pkeq(
+            ["2006-11-02", "2006-11-03", "2006-11-04"],
+            database.dates(["2006"], "x.sqlite"),
+        )
+        # words and filters do not
         pkunit.pkeq(
             ["2006-11-04", "2006-11-02"],
-            [v.date for v in database.search(["2006"], "x.sqlite")],
+            [v.date for v in database.search(["2006", "bench"], "x.sqlite")],
         )
-        pkunit.pkeq(["2006-11-02", "2006-11-04"], database.dates(["2006"], "x.sqlite"))
+        pkunit.pkeq([], database.search(["2006"], "x.sqlite", camera="x"))
 
 
 def test_dates():
