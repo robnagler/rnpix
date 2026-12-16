@@ -29,6 +29,8 @@ _FIGURE_HTML = (
 
 _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/png")
 
+_NAV_HTML = '<nav class="days"><span>{prev}</span><span>{next}</span></nav>\n'
+
 # Folders in the results of a search
 _LIMIT = 10
 
@@ -82,8 +84,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _day(self, date):
         if not (r := rnpix.database.day(date, self.server.db_path)):
             return self.send_error(404)
+        n = rnpix.database.neighbors(date, self.server.db_path)
         self._page(
-            f"<p><b>{html.escape(date)}</b></p>\n"
+            f'<h1 class="date">{html.escape(date)}</h1>\n'
+            + _NAV_HTML.format(
+                next=_nav_link(n.next, "{} &rarr;", "next"),
+                prev=_nav_link(n.prev, "&larr; {}", "prev"),
+            )
+            + '<div id="gallery">\n'
             + "".join(
                 _FIGURE_HTML.format(
                     caption=html.escape(v.caption),
@@ -94,6 +102,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 for v in r
                 if _exists(v)
             )
+            + "</div>\n"
         )
 
     def _image(self, kind, date, name):
@@ -247,6 +256,12 @@ def _exists(image):
     return bool(rnpix.common.KNOWN_EXT.search(image.name)) and os.path.isfile(
         os.path.join(image.day, image.name)
     )
+
+
+def _nav_link(date, label, rel):
+    if not date:
+        return ""
+    return f'<a rel="{rel}" href="/day/{date}">' + label.format(date) + "</a>"
 
 
 def _server(cache_dir, db_path, min_score, ollama, port):
