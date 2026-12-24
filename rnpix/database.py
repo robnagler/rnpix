@@ -18,6 +18,8 @@ import threading
 import unicodedata
 import urllib.parse
 
+MIN_SCORE = 0.7
+
 _DATE_TERM_RE = re.compile(r"^(?:19|20|18)\d\d(?:\d\d){0,2}$")
 
 # Applied in order. "n't" is not "not" for "can't", "won't", and "shan't"
@@ -152,14 +154,14 @@ def day(date, db_path):
     ]
 
 
-def similar(vector, db_path, limit=10, min_score=0.6, dates=()):
+def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
     """Day folders with a caption close in meaning, most recent first
 
     Args:
         vector (list): of floats of length 1, from `rnpix.ollama.Server.embed`
         db_path (str): database
         limit (int): folders [10]
-        min_score (float): cosine of the closest caption of a folder [0.6]
+        min_score (float): cosine of the closest caption of a folder [MIN_SCORE]
         dates (iterable): years, months, or days, which the folder must be in
 
     Returns:

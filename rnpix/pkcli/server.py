@@ -53,7 +53,7 @@ def default_command(
     cache_dir=None,
     db_path=None,
     image_cache_mb=1024,
-    min_score=0.6,
+    min_score=rnpix.database.MIN_SCORE,
     movie_cache_mb=1024,
     port=1625,
 ):
@@ -66,7 +66,7 @@ def default_command(
         cache_dir (str): converted images and movies [~/.cache/rnpix/web]
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
         image_cache_mb (int): limit for thumbnails and converted images [1024]
-        min_score (float): how close in meaning a caption must be [0.6]
+        min_score (float): how close in meaning a caption must be [rnpix.database.MIN_SCORE]
         movie_cache_mb (int): limit for converted movies [1024]
         port (int): to listen on [1625]
     """
