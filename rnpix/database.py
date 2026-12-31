@@ -154,7 +154,7 @@ def day(date, db_path):
     ]
 
 
-def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
+def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=(), days=None):
     """Day folders with a caption close in meaning, most recent first
 
     Args:
@@ -163,6 +163,7 @@ def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
         limit (int): folders [10]
         min_score (float): cosine of the closest caption of a folder [MIN_SCORE]
         dates (iterable): years, months, or days, which the folder must be in
+        days (iterable): yyyy-mm-dd folders which may match, or None for all
 
     Returns:
         list: PKDict(caption, date, day, name) of the closest image of each folder
@@ -172,10 +173,13 @@ def similar(vector, db_path, limit=10, min_score=MIN_SCORE, dates=()):
         return []
     s = m.matrix @ numpy.array(vector, dtype="float32")
     rv = PKDict()
+    f = None if days is None else set(days)
     for i in numpy.nonzero(s >= min_score)[0]:
         r = m.rows[i]
-        if all(r.date.replace("-", "").startswith(d) for d in dates) and (
-            r.date not in rv or s[i] > rv[r.date].score
+        if (
+            (f is None or r.date in f)
+            and all(r.date.replace("-", "").startswith(d) for d in dates)
+            and (r.date not in rv or s[i] > rv[r.date].score)
         ):
             rv[r.date] = PKDict(r, score=float(s[i]))
     return [rv[d] for d in sorted(rv, reverse=True)[:limit]]
@@ -270,6 +274,29 @@ def query_parts(query):
     )
 
 
+def split_words(words, db_path):
+    """Separate the words which some caption has from those which none has
+
+    Args:
+        words (list): strings of whole words
+        db_path (str): database
+
+    Returns:
+        tuple: list of words in a caption; list of words in none
+    """
+    known = []
+    unknown = []
+    with _open(db_path) as c:
+        for t in _terms(words):
+            if c.execute(
+                "select 1 from image_vocab where term = ?", (_fold(t.text),)
+            ).fetchone():
+                known.append(t.text)
+            else:
+                unknown.append(t.text)
+    return known, unknown
+
+
 def search(
     words,
     db_path,
@@ -334,10 +361,23 @@ def _bare_images(day_dir):
 
 
 def _build_day(cursor, day_dir, base):
+    def _jpg(name):
+        b, e = os.path.splitext(name)
+        if e[1:].lower() in rnpix.common.NEED_JPG_EXT:
+            for j in pykern.pkio.sorted_glob(day_dir.join(b + ".*")):
+                if _JPG.search(j.basename):
+                    return j.basename
+        return name
+
     def _rows():
         m = rnpix.common.meta_read(day_dir)
-        for n, v in rnpix.common.index_captions(day_dir).items():
-            x = m.get(n, PKDict())
+        seen = set()
+        for i, v in rnpix.common.index_captions(day_dir).items():
+            x = m.get(i, PKDict())
+            n = _jpg(i)
+            if n in seen:
+                continue
+            seen.add(n)
             yield PKDict(
                 camera=x.get("camera"),
                 caption=v or "",

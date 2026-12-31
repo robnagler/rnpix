@@ -321,11 +321,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _similar(self, query, limit=_LIMIT):
         d, w = rnpix.database.query_parts(query)
+        # words in a caption must match as whole words, since the meaning of
+        # one name is close to another's
+        k, u = rnpix.database.split_words(w, self.server.db_path)
         # a date alone is not a meaning, so there is nothing to compare
-        if not w or not rnpix.database.has_embeddings(self.server.db_path):
+        if not u or not rnpix.database.has_embeddings(self.server.db_path):
             return []
+        f = None
+        if k:
+            f = rnpix.database.dates(k, self.server.db_path)
+            if not f:
+                return []
         try:
-            v = self.server.ollama.embed([" ".join(w)], "query")[0]
+            v = self.server.ollama.embed([" ".join(u)], "query")[0]
         except (AssertionError, OSError) as e:
             pkdlog(
                 "search by meaning needs ollama with {}: {}",
@@ -338,6 +346,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.server.db_path,
             dates=d,
             limit=limit,
+            days=f,
             min_score=self.server.min_score,
         )
 

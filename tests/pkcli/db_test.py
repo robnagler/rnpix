@@ -237,6 +237,24 @@ def test_bare_days():
         pkunit.pkeq([], database.search(["2006"], "x.sqlite", camera="x"))
 
 
+def test_indexed_raw_shown_as_jpg():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("a/2006/11-02")
+        d.join("index.txt").write(
+            "a.cr3 A bench\nb.cr3 A tree\nb.jpg A tree\nc.cr3 A dog\n"
+        )
+        for n in ("a.cr3", "a.jpg", "b.cr3", "b.jpg", "c.cr3"):
+            d.join(n).write("x")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            [("a.jpg", "A bench"), ("b.jpg", "A tree"), ("c.cr3", "A dog")],
+            [(v.name, v.caption) for v in database.day("2006-11-02", "x.sqlite")],
+        )
+
+
 def test_dates():
     from pykern import pkio, pkunit
     from rnpix import database
@@ -357,6 +375,79 @@ def test_similar():
         )
         pkunit.pkeq([], _similar([1.0, 0.0], dates=["2007"]))
         pkunit.pkeq([], _similar([0.0, -1.0]))
+
+
+def test_similar_words():
+    from pykern import pkio, pkjson, pkunit
+    from pykern.pkcollections import PKDict
+    from rnpix import common, database
+
+    def _day(date, name):
+        d = pkio.mkdir_parent("a/" + date)
+        d.join("index.txt").write(f"{name} {name}\n")
+        pkjson.dump_pretty(
+            PKDict(
+                images={
+                    name: PKDict(
+                        caption=name, embedding=common.embedding_pack([1.0, 0.0])
+                    )
+                },
+                version=common.META_VERSION,
+            ),
+            filename=d.join(common.META_FILE),
+        )
+
+    with pkunit.save_chdir_work():
+        _day("2006/11-02", "benji")
+        _day("2006/11-03", "ben")
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            (["ben"], ["pots", "zebra"]),
+            database.split_words(["ben", "pots", "zebra"], "x.sqlite"),
+        )
+        pkunit.pkeq((["ben"], ["pots"]), database.split_words(["Ben pots"], "x.sqlite"))
+        pkunit.pkeq(
+            ["2006-11-03", "2006-11-02"],
+            [v.date for v in database.similar([1.0, 0.0], "x.sqlite")],
+        )
+        # whole words limit the days which are close in meaning
+        pkunit.pkeq(
+            ["2006-11-03"],
+            [
+                v.date
+                for v in database.similar(
+                    [1.0, 0.0], "x.sqlite", days=database.dates(["ben"], "x.sqlite")
+                )
+            ],
+        )
+        pkunit.pkeq([], database.similar([1.0, 0.0], "x.sqlite", days=[]))
+        pkunit.pkeq(
+            [],
+            database.similar(
+                [1.0, 0.0], "x.sqlite", dates=["2007"], days=["2006-11-02"]
+            ),
+        )
+
+
+def test_split_words():
+    from pykern import pkio, pkunit
+    from rnpix import database
+
+    with pkunit.save_chdir_work():
+        pkio.mkdir_parent("a/2006/11-02").join("index.txt").write(
+            "a.jpg Ann at the caf\u00e9, we can't wait for foo_bar\n"
+        )
+        database.build(["a"], "x.sqlite")
+        pkunit.pkeq(
+            (["cafe", "cannot"], ["pelican"]),
+            database.split_words(["cafe can't the pelican"], "x.sqlite"),
+        )
+        # prefix of a word is not the word; an underscore term is never one word
+        pkunit.pkeq(
+            ([], ["caf", "foo_bar"]),
+            database.split_words(["caf foo_bar"], "x.sqlite"),
+        )
+        pkunit.pkeq(([], []), database.split_words(["the and"], "x.sqlite"))
 
 
 def test_no_embeddings():
