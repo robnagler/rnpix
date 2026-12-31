@@ -19,6 +19,7 @@ import rnpix.database
 import rnpix.ollama
 import rnpix.render
 import shutil
+import subprocess
 import urllib.parse
 
 # More folders than an archive has
@@ -33,6 +34,18 @@ _FIGURE_HTML = (
 
 # Folders in the results of a search
 _LIMIT = 10
+
+# Where launchd is told to send stderr
+_LOG_FILE = "~/Library/Logs/rnpix-server.log"
+
+# The end of the log, which has the latest errors
+_LOG_BYTES = 1 << 16
+
+# Opens at the end, where the latest errors are
+_LOG_HTML = (
+    '<!DOCTYPE html>\n<meta charset="utf-8">\n<title>rnpix log</title>\n'
+    + "<pre>{}</pre>\n<script>scrollTo(0, document.body.scrollHeight)</script>\n"
+)
 
 _MIME = PKDict(gif="image/gif", jpeg="image/jpeg", jpg="image/jpeg", png="image/png")
 
@@ -53,9 +66,11 @@ def default_command(
     cache_dir=None,
     db_path=None,
     image_cache_mb=1024,
+    log_file=_LOG_FILE,
     min_score=rnpix.database.MIN_SCORE,
     movie_cache_mb=1024,
     port=1625,
+    save_dir="~/d",
 ):
     """Serve the archive indexed by `rnpix db build` on localhost
 
@@ -66,9 +81,11 @@ def default_command(
         cache_dir (str): converted images and movies [~/.cache/rnpix/web]
         db_path (str): database [$RNPIX_ROOT/rnpix.sqlite]
         image_cache_mb (int): limit for thumbnails and converted images [1024]
+        log_file (str): shown by the page after an error [~/Library/Logs/rnpix-server.log]
         min_score (float): how close in meaning a caption must be [rnpix.database.MIN_SCORE]
         movie_cache_mb (int): limit for converted movies [1024]
         port (int): to listen on [1625]
+        save_dir (str): reduced copies of photos saved from the page [~/d]
     """
     with rnpix.ollama.Server() as o:
         s = _server(
@@ -79,6 +96,8 @@ def default_command(
             int(port),
             int(image_cache_mb),
             int(movie_cache_mb),
+            save_dir,
+            log_file,
         )
         pkdlog("http://localhost:{}", s.server_port)
         s.serve_forever()
@@ -88,17 +107,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
-        # a web page elsewhere must not read the archive through a name
-        # which it resolves to this host
-        if self.headers.get("Host", "").rsplit(":", 1)[0] not in (
-            "127.0.0.1",
-            "localhost",
-        ):
+        if not self._is_local():
             return self.send_error(403)
         u = urllib.parse.urlsplit(self.path)
-        p = [urllib.parse.unquote(x) for x in u.path.split("/")[1:]]
+        p = _parts(u.path)
         if p == [""]:
             return self._page("")
+        if p == ["log"]:
+            return self._log()
         if p == ["search"]:
             return self._search(urllib.parse.parse_qs(u.query).get("q", [""])[0])
         if p == ["suggest"]:
@@ -109,6 +125,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
         if len(p) == 3 and p[0] in ("large", "thumb", "view"):
             return self._image(*p)
+        self.send_error(404)
+
+    def do_POST(self):
+        # a web page elsewhere can post to this host, but not as this origin
+        if not self._is_local() or self.headers.get(
+            "Origin"
+        ) != "http://" + self.headers.get("Host"):
+            return self.send_error(403)
+        p = _parts(urllib.parse.urlsplit(self.path).path)
+        if len(p) == 3 and p[0] == "save":
+            return self._save(*p[1:])
         self.send_error(404)
 
     def log_message(self, fmt, *args):
@@ -140,17 +167,38 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         )
 
     def _image(self, kind, date, name):
-        # only names in the database, so a request cannot reach other files
-        for v in rnpix.database.day(date, self.server.db_path):
-            if v.name == name and _exists(v):
-                break
-        else:
+        if not (v := self._find(date, name)):
             return self.send_error(404)
         try:
             r = self._render(kind, date, v)
         except rnpix.render.Unavailable:
             return self._placeholder(v.name)
         self._reply_file(*r)
+
+    def _find(self, date, name):
+        """Only names in the database, so a request cannot reach other files"""
+        for v in rnpix.database.day(date, self.server.db_path):
+            if v.name == name and _exists(v):
+                return v
+        return None
+
+    def _is_local(self):
+        """A web page elsewhere may resolve its name to this host"""
+        return self.headers.get("Host", "").rsplit(":", 1)[0] in (
+            "127.0.0.1",
+            "localhost",
+        )
+
+    def _log(self):
+        if not os.path.isfile(self.server.log_file):
+            return self.send_error(404)
+        with open(self.server.log_file, "rb") as f:
+            f.seek(max(os.path.getsize(self.server.log_file) - _LOG_BYTES, 0))
+            # the first character may be cut
+            t = f.read().decode(errors="replace")
+        self._reply(
+            _LOG_HTML.format(html.escape(t)).encode(), "text/html; charset=utf-8"
+        )
 
     def _matching_dates(self, query):
         """All days a search finds, not only the first few shown"""
@@ -203,19 +251,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         def _original(path):
             return path, _MIME[os.path.splitext(path)[1][1:].lower()]
 
-        def _source():
-            """A jpg of the same name, if there is one, is preferred"""
-            j = os.path.join(image.day, re.sub(r"\w+$", "jpg", image.name))
-            if os.path.exists(j):
-                return j
-            return os.path.join(image.day, image.name)
-
         if kind in ("large", "thumb"):
             try:
                 return (
                     _cache(
                         self.server.image_cache,
-                        _source(),
+                        _source(image),
                         "jpg",
                         rnpix.render.gallery if kind == "large" else rnpix.render.thumb,
                     ),
@@ -223,7 +264,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 )
             except rnpix.render.Unavailable:
                 # what browsers show is better than nothing
-                if rnpix.render.BROWSER_STILL.search(s := _source()):
+                if rnpix.render.BROWSER_STILL.search(s := _source(image)):
                     return _original(s)
                 raise
         s = os.path.join(image.day, image.name)
@@ -234,8 +275,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 _cache(self.server.movie_cache, s, "mp4", rnpix.render.movie),
                 "video/mp4",
             )
-        if not rnpix.render.BROWSER_STILL.search(image.name):
-            s = _source()
+        s = _shown(image)
         if rnpix.render.BROWSER_STILL.search(s):
             return _original(s)
         return (
@@ -277,6 +317,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             while n > 0 and (c := f.read(min(n, shutil.COPY_BUFSIZE))):
                 self.wfile.write(c)
                 n -= len(c)
+
+    def _save(self, date, name):
+        """Write a reduced copy of a photo to the save directory"""
+        if not (v := self._find(date, name)) or rnpix.common.MOVIE.search(name):
+            return self.send_error(404)
+        n = os.path.splitext(name)[0] + ".jpg"
+        if not re.match(date.replace("-", r"\D?"), n):
+            n = f"{date}_{n}"
+        d = os.path.join(self.server.save_dir, n)
+        try:
+            rnpix.render.save(_shown(v), d)
+        except (OSError, rnpix.render.Unavailable, subprocess.CalledProcessError) as e:
+            pkdlog("unable to save path={} error={}", d, e)
+            return self.send_error(500)
+        self._reply(pykern.pkjson.dump_bytes(PKDict(path=d)), "application/json")
 
     def _search(self, query):
         def _row(result):
@@ -382,6 +437,8 @@ def _server(
     port,
     image_cache_mb=1024,
     movie_cache_mb=1024,
+    save_dir="~/d",
+    log_file=_LOG_FILE,
 ):
     # fail now, not on the first request, if there is no usable database
     rnpix.database.check(db_path)
@@ -390,9 +447,31 @@ def _server(
     rv.image_cache = rnpix.cache.Cache(os.path.join(c, "image"), image_cache_mb << 20)
     rv.movie_cache = rnpix.cache.Cache(os.path.join(c, "movie"), movie_cache_mb << 20)
     rv.db_path = db_path
+    rv.log_file = os.path.expanduser(log_file)
     rv.min_score = min_score
     rv.ollama = ollama
+    rv.save_dir = os.path.expanduser(save_dir)
     return rv
+
+
+def _parts(path):
+    return [urllib.parse.unquote(x) for x in path.split("/")[1:]]
+
+
+def _shown(image):
+    """File of a photo which the page shows when it is opened"""
+    p = os.path.join(image.day, image.name)
+    if rnpix.render.BROWSER_STILL.search(image.name):
+        return p
+    return _source(image)
+
+
+def _source(image):
+    """A jpg of the same name, if there is one, is preferred"""
+    j = os.path.join(image.day, re.sub(r"\w+$", "jpg", image.name))
+    if os.path.exists(j):
+        return j
+    return os.path.join(image.day, image.name)
 
 
 def _url(kind, date, name):
