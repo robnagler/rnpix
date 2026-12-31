@@ -24,6 +24,12 @@ def test_sizes():
         pkunit.pkeq(("JPEG", "RGB", (900, 600)), _size("g.jpg"))
         render.still("big.png", "s.jpg")
         pkunit.pkeq(("JPEG", "RGB", (2000, 1500)), _size("s.jpg"))
+        render.save("big.png", "m.jpg")
+        pkunit.pkeq(("JPEG", "RGB", (1500, 1125)), _size("m.jpg"))
+        # only the width is limited
+        PIL.Image.new("RGB", (1000, 3000), "blue").save("tall.jpg")
+        render.save("tall.jpg", "n.jpg")
+        pkunit.pkeq(("JPEG", "RGB", (1000, 3000)), _size("n.jpg"))
         # nothing is enlarged
         render.thumb("small.jpg", "u.jpg")
         pkunit.pkeq(("JPEG", "RGB", (100, 50)), _size("u.jpg"))

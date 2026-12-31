@@ -227,7 +227,15 @@ def _server():
     if not (p := os.fork()):
         try:
             database.build(["a"], "x.sqlite")
-            s = server._server("cache", "x.sqlite", 0.6, _Ollama(), 0)
+            s = server._server(
+                "cache",
+                "x.sqlite",
+                0.6,
+                _Ollama(),
+                0,
+                save_dir=os.path.abspath("save"),
+                log_file=os.path.abspath("server.log"),
+            )
             os.write(w, str(s.server_port).encode())
             s.serve_forever()
         finally:
@@ -333,6 +341,66 @@ def test_meaning_whole_words(monkeypatch):
                 "missing filtered next in html={}",
                 r,
             )
+
+
+def test_save(monkeypatch):
+    from pykern import pkio, pkjson, pkunit
+    import PIL.Image
+    import urllib.error
+    import urllib.request
+
+    def _post(path, origin=None):
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(
+                    url + path,
+                    headers={"Origin": origin or url},
+                    method="POST",
+                )
+            ) as r:
+                return pkjson.load_any(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def _log():
+        try:
+            with urllib.request.urlopen(url + "/log") as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    _no_proxy(monkeypatch)
+    with pkunit.save_chdir_work():
+        d = pkio.mkdir_parent("a/2006/11-02")
+        for n in ("a.png", "2006-11-02-12.00.00.jpg", "20061102_b.jpg"):
+            PIL.Image.new("RGB", (3000, 2000), "blue").save(str(d.join(n)))
+        d.join("c.mov").write("mov")
+        d.join("bad.jpg").write("not an image")
+        d.join("index.txt").write(
+            "a.png A\n2006-11-02-12.00.00.jpg B\n20061102_b.jpg C\nc.mov D\nbad.jpg E\n"
+        )
+        with _server() as url:
+            for n, e in (
+                ("a.png", "2006-11-02_a.jpg"),
+                ("2006-11-02-12.00.00.jpg", "2006-11-02-12.00.00.jpg"),
+                ("20061102_b.jpg", "20061102_b.jpg"),
+            ):
+                p = pkio.py_path("save").join(e)
+                pkunit.pkeq(str(p), _post("/save/2006-11-02/" + n).path)
+                with PIL.Image.open(str(p)) as i:
+                    pkunit.pkeq(("JPEG", (1500, 1000)), (i.format, i.size))
+            with PIL.Image.open(str(d.join("a.png"))) as i:
+                pkunit.pkeq((3000, 2000), i.size)
+            pkunit.pkeq(500, _post("/save/2006-11-02/bad.jpg"))
+            pkunit.pkeq(404, _log()[0])
+            pkio.write_text("server.log", "x" * (1 << 16) + "<unable to save")
+            s, r = _log()
+            pkunit.pkeq(200, s)
+            pkunit.pkok(b"&lt;unable to save</pre>" in r, "missing end of log")
+            pkunit.pkok(b"x" * (1 << 16) not in r, "start of log not removed")
+            pkunit.pkeq(404, _post("/save/2006-11-02/c.mov"))
+            pkunit.pkeq(404, _post("/save/2006-11-02/index.txt"))
+            pkunit.pkeq(403, _post("/save/2006-11-02/a.png", origin="http://x.com"))
 
 
 def test_old_database():

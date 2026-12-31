@@ -25,6 +25,9 @@ _GALLERY_HEIGHT = 600
 # Programs which are missing, so that each is reported once
 _REPORTED = set()
 
+# Wide enough to mail
+_SAVE_WIDTH = 1500
+
 _STILL_LONG_EDGE = 2000
 
 _THUMB_HEIGHT = 200
@@ -62,6 +65,16 @@ def movie(src, dst):
     )
 
 
+def save(src, dst):
+    """Reduced jpg of an image to be mailed, which is never enlarged
+
+    Args:
+        src (str): image
+        dst (str): jpg to write
+    """
+    _image(src, dst, quality=92, width=_SAVE_WIDTH)
+
+
 def still(src, dst):
     """Convert image to a large jpg
 
@@ -86,7 +99,7 @@ def _ffmpeg(src):
     return ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src]
 
 
-def _image(src, dst, quality, height=None, long_edge=None):
+def _image(src, dst, quality, height=None, long_edge=None, width=None):
     def _convert(image, path):
         try:
             with PIL.Image.open(image) as i:
@@ -101,7 +114,7 @@ def _image(src, dst, quality, height=None, long_edge=None):
         o = (
             ["-thumbnail", f"x{height}", "-background", "white", "-alpha", "remove"]
             if height
-            else ["-resize", f"{long_edge}x{long_edge}>"]
+            else ["-resize", f"{width}x>" if width else f"{long_edge}x{long_edge}>"]
         )
         subprocess.check_call(
             ["magick", image + "[0]", *o, "-quality", f"{quality}%", "jpg:" + path],
@@ -126,7 +139,9 @@ def _image(src, dst, quality, height=None, long_edge=None):
 
     def _save(image, path):
         i = PIL.ImageOps.exif_transpose(image)
-        i.thumbnail((1 << 20, height) if height else (long_edge, long_edge))
+        i.thumbnail(
+            (width or long_edge or 1 << 20, height or long_edge or 1 << 20),
+        )
         if i.mode in ("RGBA", "LA") or (i.mode == "P" and "transparency" in i.info):
             i = i.convert("RGBA")
             b = PIL.Image.new("RGB", i.size, "white")
